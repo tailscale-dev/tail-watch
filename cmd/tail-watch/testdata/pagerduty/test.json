@@ -1,0 +1,14 @@
+{
+  "event_action": "trigger",
+  "dedup_key": "tail-watch-test/monitor-nyc",
+  "payload": {
+    "summary": "tail-watch test notification from monitor-nyc",
+    "source": "monitor-nyc",
+    "severity": "info",
+    "timestamp": "2026-04-02T14:02:11Z",
+    "custom_details": {
+      "event_id": "evt_T1",
+      "collector": "monitor-nyc"
+    }
+  }
+}

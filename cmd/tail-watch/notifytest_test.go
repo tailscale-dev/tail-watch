@@ -35,7 +35,7 @@ sinks:
 		[]string{"--config", path},
 		&out,
 		&errOut,
-		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil},
+		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil, newSink: nil},
 	)
 	if code != 0 {
 		t.Fatalf("exit %d\n%s\n%s", code, out.String(), errOut.String())
@@ -68,7 +68,7 @@ sinks:
 		[]string{"--config", path},
 		&out,
 		&errOut,
-		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil},
+		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil, newSink: nil},
 	)
 	if code != 1 {
 		t.Fatalf("exit %d\n%s", code, out.String())
@@ -90,7 +90,7 @@ sinks:
 `)
 	var out, errOut strings.Builder
 	if code := runNotifyTestWith([]string{"--config", path, "--sink", "two"}, &out, &errOut,
-		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil}); code != 0 {
+		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil, newSink: nil}); code != 0 {
 		t.Fatalf("exit %d %s", code, errOut.String())
 	}
 	if a.count() != 0 || b.count() != 1 {
@@ -107,7 +107,7 @@ sinks:
 `)
 	var out, errOut strings.Builder
 	code := runNotifyTestWith([]string{"--config", path, "--sink", "nope"}, &out, &errOut,
-		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil})
+		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil, newSink: nil})
 	if code == 0 {
 		t.Fatal("unknown sink must fail")
 	}
@@ -126,7 +126,7 @@ func TestNotifyTestWorksWithoutTailscaled(t *testing.T) {
 		[]string{"--config", path},
 		&out,
 		&errOut,
-		notifyTestDeps{identity: down, env: nil, clock: nil},
+		notifyTestDeps{identity: down, env: nil, clock: nil, newSink: nil},
 	); code != 0 {
 		t.Fatalf("exit %d %s", code, errOut.String())
 	}
@@ -151,7 +151,7 @@ func TestNotifyTestLocalOnlySkipsLocalAPI(t *testing.T) {
 		[]string{"--config", path},
 		&out,
 		&errOut,
-		notifyTestDeps{identity: nil, env: env, clock: nil},
+		notifyTestDeps{identity: nil, env: env, clock: nil, newSink: nil},
 	); code != 0 {
 		t.Fatalf("exit %d %s", code, errOut.String())
 	}
@@ -172,7 +172,7 @@ func TestNotifyTestUnsetSecretIsReported(t *testing.T) {
 		[]string{"--config", path},
 		&out,
 		&errOut,
-		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil},
+		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil, newSink: nil},
 	)
 	if code != 1 || !strings.Contains(out.String(), "TW_NT_NEVER_SET") {
 		t.Fatalf("exit %d\n%s", code, out.String())
@@ -186,7 +186,7 @@ func TestNotifyTestTimeoutStopsRetrying(t *testing.T) {
 	var out, errOut strings.Builder
 	start := time.Now()
 	code := runNotifyTestWith([]string{"--config", path, "--timeout", "300ms"}, &out, &errOut,
-		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil})
+		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil, newSink: nil})
 	if code != 1 || time.Since(start) > 3*time.Second {
 		t.Fatalf("exit %d after %s\n%s", code, time.Since(start), out.String())
 	}
@@ -217,7 +217,7 @@ func TestNotifyTestBatchedWebhookUsesBatchID(t *testing.T) {
 	path := notifyTestConfig(t, "\nsinks:\n  - {name: hook, type: webhook, url_env: TW_NT_A, batch: true}\n")
 	var out, errOut strings.Builder
 	if code := runNotifyTestWith([]string{"--config", path}, &out, &errOut,
-		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil}); code != 0 {
+		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil, newSink: nil}); code != 0 {
 		t.Fatalf("exit %d\n%s\n%s", code, out.String(), errOut.String())
 	}
 	if rc.count() != 1 {
@@ -239,7 +239,7 @@ func TestNotifyTestSetecURL(t *testing.T) {
 		"sinks:\n  - {name: hook, type: webhook, url_setec: prod/hook/url}\n")
 	var out, errOut strings.Builder
 	code := runNotifyTestWith([]string{"--config", path}, &out, &errOut,
-		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil})
+		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil, newSink: nil})
 	if code != 0 || rc.count() != 1 || !strings.Contains(out.String(), "hook webhook 200") {
 		t.Fatalf("exit %d requests %d\n%s\n%s", code, rc.count(), out.String(), errOut.String())
 	}
@@ -259,7 +259,7 @@ func TestNotifyTestSetecURLSelectedSink(t *testing.T) {
 		"  - {name: other, type: webhook, url_env: TW_NT_UNUSED}\n")
 	var out, errOut strings.Builder
 	code := runNotifyTestWith([]string{"--config", path, "--sink", "hook"}, &out, &errOut,
-		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil})
+		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil, newSink: nil})
 	if code != 0 || rc.count() != 1 || strings.TrimSpace(out.String()) != "hook webhook 200" {
 		t.Fatalf("exit %d requests %d\n%s\n%s", code, rc.count(), out.String(), errOut.String())
 	}
@@ -281,7 +281,7 @@ sinks:
 `)
 	var out, errOut strings.Builder
 	code := runNotifyTestWith([]string{"--config", path}, &out, &errOut,
-		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil})
+		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil, newSink: nil})
 	if code != 1 {
 		t.Fatalf("exit %d\n%s\n%s", code, out.String(), errOut.String())
 	}
@@ -290,5 +290,41 @@ sinks:
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in\n%s", want, text)
 		}
+	}
+}
+
+func TestNotifyTestPagerDuty(t *testing.T) {
+	const secret = "pd-key-do-not-print"
+	t.Setenv("TW_PD_NT_KEY", secret)
+	path := notifyTestConfig(t, "\nsinks:\n  - {name: ops-pagerduty, type: pagerduty, routing_key_env: TW_PD_NT_KEY}\n")
+	run := func(rc *receiver) (int, string) {
+		t.Helper()
+		var out, errOut strings.Builder
+		code := runNotifyTestWith([]string{"--config", path}, &out, &errOut, notifyTestDeps{
+			identity: staticIdentity, env: nil, clock: nil, newSink: pagerDutyTestSink(rc),
+		})
+		if strings.Contains(out.String(), secret) || strings.Contains(errOut.String(), secret) {
+			t.Fatalf("output leaks the key\n%s\n%s", out.String(), errOut.String())
+		}
+		return code, out.String()
+	}
+	accepted := newReceiver(t, http.StatusAccepted, http.StatusAccepted)
+	code, out := run(accepted)
+	if code != 0 || !strings.Contains(out, "ops-pagerduty pagerduty 202") || accepted.count() != 2 {
+		t.Fatalf("accepted exit %d requests %d\n%s", code, accepted.count(), out)
+	}
+	rejected := newReceiver(t, http.StatusBadRequest)
+	code, out = run(rejected)
+	if code != 1 || !strings.Contains(out, "ops-pagerduty pagerduty 400") || rejected.count() != 1 {
+		t.Fatalf("trigger exit %d requests %d\n%s", code, rejected.count(), out)
+	}
+	if decodePD(t, rejected.request(0).Body).EventAction != pdActionTrigger {
+		t.Fatal("rejected trigger was not a trigger")
+	}
+	resolveFail := newReceiver(t, http.StatusAccepted, http.StatusBadRequest)
+	code, out = run(resolveFail)
+	if code != 1 || resolveFail.count() != 2 || !strings.Contains(out, "resolve") ||
+		!strings.Contains(out, "tail-watch-test/monitor-nyc") {
+		t.Fatalf("resolve exit %d requests %d\n%s", code, resolveFail.count(), out)
 	}
 }

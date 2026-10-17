@@ -150,7 +150,9 @@ The sink does not implement `mentionRenderer`, and `groupsMessages` and
 match `[A-Za-z0-9._-]`; a check string can be long (an `http:` check with a
 URL and status list) and PagerDuty caps `dedup_key` at 255 characters. When
 the string is longer, the check part becomes the first 16 hex characters of
-its SHA-256. Both `trigger` and `resolve` run the same function, and a
+its SHA-256. Target names have no length limit, so when `<target>/<16 hex>`
+is still too long the key becomes the 64-character SHA-256 hex of the whole
+`<target>/<check>`. Both `trigger` and `resolve` run the same function, and a
 recovered event keeps the check its down tripped (`newRecoveredEvent` copies
 `down.Check`), so the keys match without extra state.
 
@@ -179,9 +181,10 @@ allow-list (D2) turns that into a config error rather than a silent skip.
 A `test` event cannot be a no-op: the point is to prove the key reaches a real
 integration. The PagerDuty sink renders a `test` event as a `trigger` with
 `severity: info`, `dedup_key` `tail-watch-test/<collector name>` and a
-summary that says it is a tail-watch test. `Send` recognizes the
-`tail-watch-test/` prefix, posts the trigger and, on `2xx`, posts a `resolve`
-with the same key. A non-`2xx` trigger result is returned as is and no resolve
+summary that says it is a tail-watch test. `Send` recognizes the exact key
+`tail-watch-test/<collector name>`, not the prefix, so a real target named
+`tail-watch-test` is never resolved by mistake. It posts the trigger and, on
+`2xx`, posts a `resolve` with the same key. A non-`2xx` trigger result is returned as is and no resolve
 is sent. A failed resolve returns its result with an `Err` that names the
 resolve and the key, so the operator can close the alert by hand.
 
@@ -199,6 +202,10 @@ Events API trigger path the sink uses in production. A `400` for a bad
 `severity` or `dedup_key` would pass the test and fail in an outage.
 
 ### D6. Tests
+
+`notifyTestDeps` gains a `newSink` field, nil by default, so a `notify-test`
+test can point the PagerDuty sink at an `httptest.Server`. Production code
+never sets it; `live_teams_test.go` and `teams_test.go` pass it through.
 
 Golden files in `cmd/tail-watch/testdata/pagerduty/`, regenerated with
 `go test ./cmd/tail-watch -run 'TestPagerDutyGolden' -update`. Cases: down at

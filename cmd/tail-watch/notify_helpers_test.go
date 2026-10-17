@@ -231,6 +231,8 @@ func testSink(name string) SinkConfig {
 		MaxBatch:      100,
 		MentionOnPage: "",
 		StatusURL:     "",
+		RoutingKey:    secretRef{Env: "", File: "", Setec: "", src: nil},
+		Region:        "",
 	}
 }
 

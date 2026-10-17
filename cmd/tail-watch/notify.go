@@ -466,7 +466,7 @@ func (w *worker) groupCap() int {
 	switch {
 	case w.cfg.messageSink():
 		return w.cfg.QueueSize
-	case w.cfg.Batch:
+	case w.grouped():
 		return w.cfg.MaxBatch
 	default:
 		return 1

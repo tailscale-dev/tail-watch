@@ -94,7 +94,7 @@
   `incidents.go` (incident and per-sink delivery state, `restoreOpen`), `queue.go`
   (bounded queues, atomic `notification-state.json`, startup replay), `notify.go` (the
   coordinator and per-sink workers), `deliver.go` (shared retry loop), `sink.go`,
-  `webhook.go`, `slack.go`, `teams.go`, `heartbeat.go`, `notifytest.go`,
+  `webhook.go`, `slack.go`, `teams.go`, `pagerduty.go`, `heartbeat.go`, `notifytest.go`,
   `notify_metrics.go`, and sink schema in `config_sinks.go`.
 - One `notifier` mutex guards the whole `book` (incidents plus queues), and every mutation
   commits the snapshot under it, so workers only see durable intents after the commit.
@@ -105,10 +105,14 @@
   and counts timers and tickers. Wait with `waitTimers`/`tickers` before `Advance`, or a
   worker that has not armed its timer yet misses the advance. Retry timers and group-wait
   timers both come from `NewTimer`, so count them when scripting a sequence.
-- Golden files live in `cmd/tail-watch/testdata/{payload,slack,teams}`; regenerate with
-  `go test ./cmd/tail-watch -run 'TestPayloadGolden|TestSlackGolden|TestTeamsGolden'
-  -update`, then review the diff. The package must come before `-update`, or Go stops
-  reading packages at the unknown flag and fails with "no Go files in .".
+- Golden files live in `cmd/tail-watch/testdata/{payload,slack,teams,pagerduty}`.
+  Regenerate, then review the diff. The package must come before `-update`, or Go
+  stops reading packages at the unknown flag and fails with "no Go files in .".
+
+  ```bash
+  go test ./cmd/tail-watch -run 'TestPayloadGolden|TestSlackGolden|TestTeamsGolden|TestPagerDutyGolden' -update
+  ```
+
 - Startup order matters: `newNotifier` (corrupt state or unset secrets stop startup) runs
   in `run()` before the prober; `restoreOpen` runs in `startCollectors` after the alerter
   and classifier exist and before any target is scheduled. `--once` never builds a notifier,

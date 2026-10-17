@@ -35,6 +35,8 @@ need to do.
 - [Send alerts to Slack](how-to/slack-sink.md)
 - [Send alerts to Microsoft Teams](how-to/teams-sink.md): Adaptive Cards via a
   Workflows webhook.
+- [Send alerts to PagerDuty](how-to/pagerduty-sink.md): Events API v2 triggers
+  that resolve on recovery.
 - [Send alerts to a webhook](how-to/webhook-sink.md): signing, batching, retries.
 - [Read secrets from setec](how-to/setec-secrets.md): sink URLs, HMAC keys,
   and headers from a setec server on the tailnet.

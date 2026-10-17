@@ -34,7 +34,7 @@ func TestLiveTeams(t *testing.T) {
 	path := notifyTestConfig(t, "\nsinks:\n  - {name: ops-teams, type: teams, url_env: "+liveTeamsEnvVar+"}\n")
 	var out, errOut strings.Builder
 	code := runNotifyTestWith([]string{"--config", path}, &out, &errOut,
-		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil})
+		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil, newSink: nil})
 	t.Logf("notify-test: %s", strings.TrimSpace(redactSecrets(out.String())))
 	if code != 0 || !teamsDelivered(out.String()) {
 		t.Fatalf("notify-test exit %d:\n%s\n%s", code, redactSecrets(out.String()), redactSecrets(errOut.String()))

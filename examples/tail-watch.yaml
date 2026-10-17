@@ -99,6 +99,14 @@ sinks:
     match:
       sites: [nyc, lab]
 
+  - name: ops-pagerduty
+    type: pagerduty
+    routing_key_env: PD_ROUTING_KEY # Events API v2 integration key
+    # region: eu
+    status_url: https://monitor-nyc.example.ts.net:9109
+    queue: disk
+    max_age: 24h
+
   # - name: ops-setec
   #   type: webhook
   #   url_setec: prod/tail-watch/webhook-url

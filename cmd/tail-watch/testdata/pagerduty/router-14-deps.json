@@ -1,0 +1,44 @@
+{
+  "event_action": "trigger",
+  "dedup_key": "nyc-router/tcp:445",
+  "payload": {
+    "summary": "nyc-router tcp:445 DOWN (unrouted): connection refused",
+    "source": "nyc-router",
+    "severity": "critical",
+    "timestamp": "2026-04-02T14:02:11Z",
+    "component": "tcp:445",
+    "group": "nyc",
+    "class": "unrouted",
+    "custom_details": {
+      "address": "100.64.0.9",
+      "site": "nyc",
+      "path": {
+        "kind": "direct",
+        "endpoint": "203.0.113.5:41641",
+        "latency_ms": 12
+      },
+      "error": "connection refused",
+      "since": "2026-04-02T14:00:41Z",
+      "failures": 3,
+      "dependents": [
+        "dep-01",
+        "dep-02",
+        "dep-03",
+        "dep-04",
+        "dep-05",
+        "dep-06",
+        "dep-07",
+        "dep-08",
+        "dep-09",
+        "dep-10",
+        "dep-11",
+        "dep-12",
+        "dep-13",
+        "dep-14"
+      ],
+      "event_id": "evt_R14",
+      "collector": "monitor-nyc",
+      "implicit": true
+    }
+  }
+}

@@ -301,7 +301,8 @@ To choose `page` or `warn`, and to create a route in the UI, see
 A sink is a notification destination. For delivery behavior, see
 [Incidents and queues](../explanation/incidents-and-queues.md), and for setup, see
 [Send alerts to Slack](../how-to/slack-sink.md),
-[Send alerts to Microsoft Teams](../how-to/teams-sink.md) and
+[Send alerts to Microsoft Teams](../how-to/teams-sink.md),
+[Send alerts to PagerDuty](../how-to/pagerduty-sink.md) and
 [Send alerts to a webhook](../how-to/webhook-sink.md).
 
 ### Common keys
@@ -309,25 +310,28 @@ A sink is a notification destination. For delivery behavior, see
 | Key | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `name` | string | yes | | Unique. Must match `[A-Za-z0-9._-]+`. `incidents`, `intake`, and `state` are reserved. |
-| `type` | string | yes | | `webhook`, `slack` or `teams`. |
-| `url_env` | string | one of `url_env`, `url_file`, `url_setec` | | Environment variable holding the destination URL. |
-| `url_file` | string | one of `url_env`, `url_file`, `url_setec` | | File holding the destination URL. |
-| `url_setec` | string | one of `url_env`, `url_file`, `url_setec` | | setec secret name holding the destination URL. |
+| `type` | string | yes | | `webhook`, `slack`, `teams` or `pagerduty`. |
+| `url_env` | string | one of `url_env`, `url_file`, `url_setec` | | Environment variable holding the destination URL. Not valid for `pagerduty`. |
+| `url_file` | string | one of `url_env`, `url_file`, `url_setec` | | File holding the destination URL. Not valid for `pagerduty`. |
+| `url_setec` | string | one of `url_env`, `url_file`, `url_setec` | | setec secret name holding the destination URL. Not valid for `pagerduty`. |
 | `min_severity` | string | no | `info` | `info`, `warn`, or `page`. Events below it are not sent. |
-| `events` | list of strings | no | all types | Event types to send. See the list below. |
+| `events` | list of strings | no | all types | Event types to send. A `pagerduty` sink defaults to `target.down` and `target.recovered`. See the list below. |
 | `match` | mapping | no | no filter | Target filters. See below. |
 | `max_age` | duration | no | `1h` | Age after which an undelivered event is dropped. Greater than 0. |
 | `queue` | string | no | `memory` | `memory` or `disk`. `disk` requires `collector.state_dir`. |
 | `queue_size` | integer | no | `1000` | Maximum events waiting. At least 1. |
 | `group_wait` | duration | no | `10s` | How long to collect events into one request. Greater than 0. |
 
-Exactly one of `url_env`, `url_file`, and `url_setec` must be set. Values from
-a file or from setec have surrounding whitespace trimmed. All secrets are read
-again on every send. A file or environment value is picked up with no restart.
-A setec value is picked up after the next `collector.setec.poll_interval`.
+Exactly one of `url_env`, `url_file`, and `url_setec` must be set, except for a
+`pagerduty` sink, which sets exactly one of `routing_key_env` and
+`routing_key_file` instead. Values from a file or from setec have surrounding
+whitespace trimmed. All secrets are read again on every send. A file or
+environment value is picked up with no restart. A setec value is picked up
+after the next `collector.setec.poll_interval`.
 
 `group_wait` groups events for a `slack` or `teams` sink, and for a `webhook`
-sink only when `batch` is `true`.
+sink only when `batch` is `true`. A `pagerduty` sink does not group: it rejects
+`group_wait` and sends one event per request.
 
 Valid `events` values:
 
@@ -341,8 +345,10 @@ Valid `events` values:
 | `target.degraded` | never in this version; accepted and reserved |
 
 An event reaches a sink only when its type is listed (or `events` is unset), its
-severity is at least `min_severity`, and every key in `match` matches. The `test`
-event ignores all filters. An event with no target, such as `collector.started`,
+severity is at least `min_severity`, and every key in `match` matches. A
+`pagerduty` sink with `events` unset receives only `target.down` and
+`target.recovered`, and it rejects any other listed type. The `test` event
+ignores all filters. An event with no target, such as `collector.started`,
 ignores `match`. A recovery goes to the sinks that were selected for its down,
 regardless of the current filters.
 
@@ -396,6 +402,20 @@ A `teams` sink rejects `batch`, `max_batch`, `secret_env`, `secret_file`,
 route's `mention` is not printed on a Teams card. See
 [Send alerts to Microsoft Teams](../how-to/teams-sink.md).
 
+### PagerDuty-only keys
+
+| Key | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `routing_key_env` | string | one of `routing_key_env`, `routing_key_file` | | Environment variable holding the Events API v2 integration key. |
+| `routing_key_file` | string | one of `routing_key_env`, `routing_key_file` | | File holding the integration key. |
+| `region` | string | no | `us` | `us` or `eu`. Selects `events.pagerduty.com` or `events.eu.pagerduty.com`. |
+| `status_url` | string | no | empty | Base URL. The trigger links to `<status_url>/#<target>`. |
+
+A `pagerduty` sink rejects `url_env`, `url_file`, `secret_env`, `secret_file`,
+`headers_env`, `batch`, `max_batch`, `group_wait` and `mention_on_page`. Other
+sink types reject `routing_key_env`, `routing_key_file` and `region`. See
+[Send alerts to PagerDuty](../how-to/pagerduty-sink.md).
+
 ## `heartbeat`
 
 Pings a dead-man's-switch URL with `GET`. The section is off when omitted.
@@ -414,10 +434,11 @@ out after 10s, and a non-2xx response or an error is counted in
 
 ## Secret resolution
 
-At server startup, every `url_env`, `url_file`, `url_setec`, `secret_env`,
-`secret_file`, `secret_setec`, `headers_env` value, `headers_setec` value, and
-the heartbeat URL must resolve to a non-empty value, or startup exits with an
-error. `check-config` and `--once` do not resolve secrets and do not contact a
-setec server. `check-config` prints each sink's name, type, filters, and queue
-mode, and never a secret value. A `url_setec` sink also prints
+At server startup, every `url_env`, `url_file`, `url_setec`, `routing_key_env`,
+`routing_key_file`, `secret_env`, `secret_file`, `secret_setec`, `headers_env`
+value, `headers_setec` value, and the heartbeat URL must resolve to a non-empty
+value, or startup exits with an error. `check-config` and `--once` do not
+resolve secrets and do not contact a setec server. `check-config` prints each
+sink's name, type, filters, and queue mode, and never a secret value. A
+`url_setec` sink also prints
 `url=setec:<name>`. See [Read secrets from setec](../how-to/setec-secrets.md).

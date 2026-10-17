@@ -37,7 +37,9 @@ func TestREADMEAgrees(t *testing.T) {
 			"parseCheck accepts %d kinds (%s)", count[0], len(kinds), strings.Join(kinds, ", "))
 	}
 
-	sinkNames := map[string]string{sinkWebhook: "webhook", sinkSlack: "Slack", sinkTeams: "Microsoft Teams"}
+	sinkNames := map[string]string{
+		sinkWebhook: "webhook", sinkSlack: "Slack", sinkTeams: "Microsoft Teams", sinkPagerDuty: "PagerDuty",
+	}
 	var sinks []string
 	for _, typ := range knownSinkTypes() {
 		name, ok := sinkNames[typ]

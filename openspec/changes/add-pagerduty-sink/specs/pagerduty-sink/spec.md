@@ -89,15 +89,25 @@ NOT follow redirects. Each request SHALL time out after 10s.
 The `dedup_key` of every request for a target and check SHALL be
 `<target name>/<check>`. When that string is longer than 255 bytes, the check
 part SHALL be replaced by the first 16 hex characters of the SHA-256 of the
-check, so the key stays stable and under the PagerDuty limit. A `trigger` and
+check. When the result is still longer than 255 bytes, the whole `dedup_key`
+SHALL be the 64 hex characters of the SHA-256 of `<target name>/<check>`. The
+key thus stays stable and under the PagerDuty limit. A `trigger` and
 the `resolve` for the same incident SHALL carry the same `dedup_key`,
 including a `resolve` with `reason: removed`.
 
 #### Scenario: Long check
 
-- **WHEN** the check string makes `<target>/<check>` longer than 255 bytes
+- **WHEN** the check string makes `<target>/<check>` longer than 255 bytes,
+  and `<target>/` plus 16 hex characters fits in 255 bytes
 - **THEN** the `dedup_key` is `<target>/` followed by 16 hex characters, and
   the recovery for the same check carries the same value
+
+#### Scenario: Long target name
+
+- **WHEN** the target name alone makes `<target>/` plus 16 hex characters
+  longer than 255 bytes
+- **THEN** the `dedup_key` is the 64 hex characters of the SHA-256 of
+  `<target>/<check>`, and the recovery carries the same value
 
 #### Scenario: Target removed
 
@@ -115,7 +125,8 @@ SHALL include the address, parent, path kind, latency, error, down-since time,
 failure count, dependents, event id and collector name when the event has
 them. When `status_url` is set, `links` SHALL contain one entry whose `href` is
 `<status_url>/#<target>`, with trailing slashes trimmed from `status_url`. An
-error longer than 300 bytes SHALL be cut to 300 bytes and followed by `…`.
+error longer than 300 bytes SHALL be cut to at most 300 bytes, on a UTF-8
+character boundary, and followed by `…`.
 
 #### Scenario: Page severity
 
@@ -141,7 +152,8 @@ error longer than 300 bytes SHALL be cut to 300 bytes and followed by `…`.
 #### Scenario: Long error
 
 - **WHEN** the error is longer than 300 bytes
-- **THEN** `custom_details.error` is the first 300 bytes followed by `…`
+- **THEN** `custom_details.error` is at most the first 300 bytes, ending on a
+  character boundary, followed by `…`
 
 ### Requirement: Routing key stays out of queues
 

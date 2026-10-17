@@ -89,7 +89,10 @@ specified in `pagerduty-sink`.
 - Network: outbound HTTPS to `events.pagerduty.com` or
   `events.eu.pagerduty.com` through the shared sink client (no redirect
   following, 10s timeout).
-- Dependencies: none. The public event payload is unchanged.
+- Dependencies: no new modules. The govulncheck step (task 6.2) bumps Go to
+  1.27.2 and `golang.org/x/crypto`, `x/net` and `x/sys`, updating `go.mod`,
+  `go.sum`, `mise.toml` and the `Dockerfile` together. The public event
+  payload is unchanged.
 - Docs: a how-to, the sink tables in the config reference, the docs index,
   the troubleshooting table, the example config, and the `ROADMAP.md` item.
 - UI: unchanged. `GET /sinks` already returns the configured `type`.
