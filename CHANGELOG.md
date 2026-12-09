@@ -12,6 +12,13 @@
   name verification but still checks the leaf dates. The monitor UI has a TLS certificate
   row. See [Checks](docs/reference/checks.md).
 
+### Changed
+
+- Go is 1.27.5, in the module, the toolchain pin and the container image.
+- `tailscale.com` is 1.106.4, and the examples and Compose files run the
+  `tailscale/tailscale:v1.106.4` image to match.
+- The container image is built on Alpine 3.25.
+
 ## 0.3.0 - 2026-10-23
 
 ### Added

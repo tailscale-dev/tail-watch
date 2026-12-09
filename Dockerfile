@@ -1,4 +1,4 @@
-FROM golang:1.27.3-alpine AS build
+FROM golang:1.27.5-alpine AS build
 
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -7,7 +7,7 @@ COPY . .
 ENV CGO_ENABLED=0
 RUN go build -o /out/tail-watch ./cmd/tail-watch
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 RUN adduser -D -H -u 65532 tail-watch \
  && mkdir -p /var/lib/tail-watch \
