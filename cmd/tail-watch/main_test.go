@@ -324,6 +324,7 @@ func TestPreflight(t *testing.T) {
 			Status: running(),
 			Prefs: &ipn.Prefs{RouteAll: false,
 				ControlURL:             "",
+				Tailnet:                "",
 				ExitNodeID:             "",
 				ExitNodeIP:             netip.Addr{},
 				AutoExitNode:           "",
@@ -378,6 +379,7 @@ func TestPreflight(t *testing.T) {
 			Status: running(),
 			Prefs: &ipn.Prefs{RouteAll: true,
 				ControlURL:             "",
+				Tailnet:                "",
 				ExitNodeID:             "",
 				ExitNodeIP:             netip.Addr{},
 				AutoExitNode:           "",
@@ -481,6 +483,7 @@ func TestCommandIntegration(t *testing.T) {
 	bin := buildTailWatch(t)
 	sock, closeAPI := fakeTailscaled(t, runningStatus(), &ipn.Prefs{RouteAll: true,
 		ControlURL:             "",
+		Tailnet:                "",
 		ExitNodeID:             "",
 		ExitNodeIP:             netip.Addr{},
 		AutoExitNode:           "",
@@ -663,6 +666,7 @@ func TestSIGTERM(t *testing.T) {
 	bin := buildTailWatch(t)
 	sock, closeAPI := fakeTailscaled(t, runningStatus(), &ipn.Prefs{RouteAll: true,
 		ControlURL:             "",
+		Tailnet:                "",
 		ExitNodeID:             "",
 		ExitNodeIP:             netip.Addr{},
 		AutoExitNode:           "",

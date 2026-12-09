@@ -10,7 +10,7 @@
 # Required: TS_FX_PREFIX, TS_KEY_ICMP, TS_KEY_TSPING, TS_KEY_TCP, TS_KEY_HTTP,
 # TS_KEY_LAN. Sink URLs and secrets are passed through from the environment.
 x-fixture: &fixture
-  image: tailscale/tailscale:v1.102.5
+  image: tailscale/tailscale:v1.106.4
   cap_add: [NET_ADMIN, NET_RAW]
   devices: [/dev/net/tun]
 
@@ -94,7 +94,7 @@ services:
   # binary comes from scripts/build-setec.sh. Needed only when the service is
   # started, so the defaults keep the other live tests' compose parse working.
   setec:
-    image: tailscale/tailscale:v1.102.5
+    image: tailscale/tailscale:v1.106.4
     hostname: ${TS_FX_PREFIX:?}-setec
     entrypoint:
       - /setec
@@ -111,7 +111,7 @@ services:
   # The setec CLI in the collector's network namespace, so its requests carry
   # the collector's tailnet identity. Used to seed and rotate secrets.
   setec-cli:
-    image: tailscale/tailscale:v1.102.5
+    image: tailscale/tailscale:v1.106.4
     network_mode: service:tailscale
     entrypoint: [sh]
     volumes:
