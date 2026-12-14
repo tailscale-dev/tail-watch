@@ -9,7 +9,7 @@ name: tail-watch
 
 services:
   tailscale:
-    image: tailscale/tailscale:v1.102.5
+    image: tailscale/tailscale:v1.106.4
     hostname: ${TS_HOSTNAME:-tail-watch}
     environment:
       TS_AUTHKEY: ${TS_AUTHKEY:?set TS_AUTHKEY to an auth key tagged tag:monitor}

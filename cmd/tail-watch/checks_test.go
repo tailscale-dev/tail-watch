@@ -455,6 +455,7 @@ func TestMatchPeer(t *testing.T) {
 		CurrentTailnet: &ipnstate.TailnetStatus{MagicDNSSuffix: "tailnet.ts.net",
 			Name:            "",
 			MagicDNSEnabled: false,
+			StableID:        "",
 		},
 		Self: &ipnstate.PeerStatus{
 			HostName:     "self",

@@ -13,6 +13,7 @@ import (
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/tailcfg"
+	"tailscale.com/tailcfg/peercap"
 )
 
 // role is the access a tailnet grant gives a caller of the monitor API.
@@ -59,7 +60,7 @@ func roleFromCaps(caps tailcfg.PeerCapMap, capability string) role {
 	if capability == "" || len(caps) == 0 {
 		return roleNone
 	}
-	peerCap := tailcfg.PeerCapability(capability)
+	peerCap := peercap.Cap(capability)
 	raws, ok := caps[peerCap]
 	if !ok || len(raws) == 0 {
 		return roleNone

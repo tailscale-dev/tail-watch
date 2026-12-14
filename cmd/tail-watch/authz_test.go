@@ -11,6 +11,7 @@ import (
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/tailcfg"
+	"tailscale.com/tailcfg/peercap"
 )
 
 func TestRoleFromCaps(t *testing.T) {
@@ -227,7 +228,7 @@ func capMap(name string, vals ...string) tailcfg.PeerCapMap {
 		raws[i] = tailcfg.RawMessage(v)
 	}
 	out := make(tailcfg.PeerCapMap)
-	out[tailcfg.PeerCapability(name)] = raws
+	out[peercap.Cap(name)] = raws
 	return out
 }
 
