@@ -135,8 +135,11 @@ one more type in the unknown-type error).
   Tests point the sink at an `httptest.Server` through an unexported field.
 - `events` defaults to `[target.down, target.recovered]` and rejects any other
   value. `test` events bypass the filter, as for every sink.
-- `checkSecrets` resolves `Token` for an incident.io sink, so an unset
-  variable stops startup and fails `notify-test` before any request.
+- `checkSecrets` resolves `Token` instead of `URL` for an incident.io sink.
+  Today it resolves `URL` on every sink, and an incident.io sink has no URL
+  source, so leaving that call in would fail every valid incident.io sink at
+  startup. `add-pagerduty-sink` makes the same split for `RoutingKey`. An unset
+  token variable stops startup and fails `notify-test` before any request.
   `check-config` does not read secrets, as today, and `describeSink` prints
   `type=incidentio` and the alert source id, never the token. A `token_setec`
   sink also prints `token=setec:<name>`.
@@ -184,7 +187,9 @@ change to shared code and is raised with the user rather than made here.
 
 `deduplication_key` is `<target name>/<check>`, built by the same rule as the
 PagerDuty `dedup_key`: when the string is longer than 255 bytes the check part
-becomes the first 16 hex characters of its SHA-256. incident.io documents no
+becomes the first 16 hex characters of its SHA-256, and when the target name
+alone keeps that over 255 bytes, the whole key becomes the 64-character SHA-256
+hex of `<target>/<check>`. incident.io documents no
 key length limit, so 255 is a conservative cap that costs nothing for normal
 checks. Both statuses use the same function and a recovered event keeps the
 check its down tripped, so keys match without extra state.
@@ -194,8 +199,9 @@ Fields:
 - `title`: `<target> <check> DOWN (<layer>): <error>` for firing, and
   `<target> <check> recovered` for resolved. `title` is required on both. Cut
   to 500 bytes (a self-imposed bound; no limit is documented).
-- `description`: markdown with the address, error (300 bytes plus `…`, the
-  same `truncate` Slack uses), down-since time and dependents.
+- `description`: markdown with the address, error (at most 300 bytes, cut on
+  a UTF-8 character boundary, plus `…`: the same `truncate` Slack uses),
+  down-since time and dependents.
 - `metadata`: object with `target`, `check`, `address`, `site`, `parent`,
   `layer`, `severity`, `path`, `failures`, `dependents`, `event_id`,
   `collector` and `implicit`, omitting empty values. Which keys become alert
