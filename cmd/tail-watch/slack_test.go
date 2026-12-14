@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func slackSinkCfg(mut func(*SinkConfig)) SinkConfig {
@@ -480,5 +481,30 @@ func TestSlackSetecURL(t *testing.T) {
 	res := s.Send(context.Background(), body, sendMeta{ID: "evt_D1", At: time.Now()})
 	if res.Class != resultOK || rc.count() != 1 {
 		t.Fatalf("result %+v requests %d", res, rc.count())
+	}
+}
+
+func TestTruncate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		in   string
+		n    int
+		want string
+	}{
+		{"short", "abc", 10, "abc"},
+		{"exact", "abcde", 5, "abcde"},
+		{"ascii", "abcdef", 3, "abc…"},
+		{"cut inside a two-byte rune", "aaaaaaaaaé tail", 10, "aaaaaaaaa…"},
+		{"cut after a rune", "aaaaaaaaé tail", 10, "aaaaaaaaé…"},
+		{"cut inside a four-byte rune", "ab😀cd", 4, "ab…"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := truncate(tc.in, tc.n)
+			if got != tc.want || !utf8.ValidString(got) {
+				t.Fatalf("truncate(%q, %d) = %q, want %q", tc.in, tc.n, got, tc.want)
+			}
+		})
 	}
 }
