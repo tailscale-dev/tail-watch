@@ -53,8 +53,7 @@ func runNotifyTestWith(args []string, stdout, stderr io.Writer, deps notifyTestD
 		_, _ = fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
-	selected, err := selectSinks(cfg.Sinks, *sinkFlag)
-	if err != nil {
+	if _, err = selectSinks(cfg.Sinks, *sinkFlag); err != nil {
 		_, _ = fmt.Fprintf(stderr, "%v\n", err)
 		return exitUsage
 	}
@@ -74,7 +73,7 @@ func runNotifyTestWith(args []string, stdout, stderr io.Writer, deps notifyTestD
 		deps.identity = func(ctx context.Context) (CollectorInfo, error) { return localIdentity(ctx, deps.env) }
 	}
 	col := collectorOrHostname(deps.identity)
-	return sendNotifyTests(cfg, selected, col, *timeoutFlag, stdout, stderr, deps)
+	return sendNotifyTests(cfg, *sinkFlag, col, *timeoutFlag, stdout, stderr, deps)
 }
 
 // sendNotifyTests opens the setec store when the config names one, then sends
@@ -82,7 +81,7 @@ func runNotifyTestWith(args []string, stdout, stderr io.Writer, deps notifyTestD
 // line. Env and file sinks still send.
 func sendNotifyTests(
 	cfg *Config,
-	selected []SinkConfig,
+	sinkName string,
 	col CollectorInfo,
 	timeout time.Duration,
 	stdout, stderr io.Writer,
@@ -96,6 +95,13 @@ func sendNotifyTests(
 	st, setecErr := applySetec(ctx, cfg, deps.env, setecLog)
 	if st != nil {
 		defer func() { _ = st.Close() }()
+	}
+	// Select only now: applySetec binds the store onto cfg.Sinks, and a sink
+	// copied before that has no store to read its *_setec secrets from.
+	selected, err := selectSinks(cfg.Sinks, sinkName)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "%v\n", err)
+		return exitUsage
 	}
 	id, err := newID(prefixEvent, deps.clock.Now(), nil)
 	if err != nil {
