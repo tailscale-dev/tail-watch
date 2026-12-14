@@ -19,6 +19,13 @@
   `tailscale/tailscale:v1.106.4` image to match.
 - The container image is built on Alpine 3.25.
 
+### Fixed
+
+- `notify-test --sink <name>` reads the sink's `*_setec` secrets. It used to fail with
+  `setec is not configured` even when the store had fetched them.
+- Slack and Teams no longer cut a long error message in the middle of a multi-byte
+  character, which left invalid UTF-8 in the message.
+
 ## 0.3.0 - 2026-10-23
 
 ### Added

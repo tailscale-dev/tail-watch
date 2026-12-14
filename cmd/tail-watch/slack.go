@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -261,9 +262,14 @@ func slackDown(ev Event, link, name string) (string, string) {
 	return fmt.Sprintf(richHead, link) + rest, fmt.Sprintf(flatHead, name) + rest
 }
 
+// truncate cuts s to at most n bytes plus an ellipsis, backing up to a rune
+// boundary so the result stays valid UTF-8.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n] + "…"
 }

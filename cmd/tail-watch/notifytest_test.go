@@ -245,6 +245,26 @@ func TestNotifyTestSetecURL(t *testing.T) {
 	}
 }
 
+// With --sink, the selected sink must still read its URL from the store.
+//
+//nolint:paralleltest // replaces the setec HTTP client.
+func TestNotifyTestSetecURLSelectedSink(t *testing.T) {
+	rc := newReceiver(t)
+	fake := newSetecFake()
+	fake.set("prod/hook/url", rc.srv.URL)
+	srv := startSetecTLS(t, fake)
+	path := writeCfg(t, "collector:\n  setec:\n    server: "+srv.URL+"\n"+
+		"targets:\n  - {name: nas, addr: 10.0.0.1, checks: [icmp]}\n"+
+		"sinks:\n  - {name: hook, type: webhook, url_setec: prod/hook/url}\n"+
+		"  - {name: other, type: webhook, url_env: TW_NT_UNUSED}\n")
+	var out, errOut strings.Builder
+	code := runNotifyTestWith([]string{"--config", path, "--sink", "hook"}, &out, &errOut,
+		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil})
+	if code != 0 || rc.count() != 1 || strings.TrimSpace(out.String()) != "hook webhook 200" {
+		t.Fatalf("exit %d requests %d\n%s\n%s", code, rc.count(), out.String(), errOut.String())
+	}
+}
+
 func TestNotifyTestSetecUnreachable(t *testing.T) {
 	withSetecTimeout(t, 500*time.Millisecond)
 	rc := newReceiver(t)
