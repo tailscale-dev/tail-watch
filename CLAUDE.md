@@ -188,6 +188,10 @@
   changes still cite it, and `git show 3c1f09a:tailnet-reachability-monitor-design.md`
   recovers it.
 - Validate with `openspec validate <change> --strict` after editing artifacts.
+- `openspec archive` replaces a MODIFIED requirement's whole block with the delta. It
+  refuses a delta that drops a scenario but loses changed sentences silently, so rebuild a
+  delta written before another change archived from the live spec first.
+  `openspec validate --all --strict` reports the dropped scenarios; CI runs only `--specs`.
 - CI pins the OpenSpec CLI separately (`npx @fission-ai/openspec@<ver> validate --specs
   --strict` in `ci.yml`); keep it equal to `mise.toml`. It stays on 1.14.0: 1.14.1 and later
   warn on requirement text over 500 characters, and `--strict` then fails 18 of the 22 specs.

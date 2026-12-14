@@ -36,10 +36,6 @@ To cut `vX.Y.Z`:
    `examples/tail-watch.yaml`, and `examples/tail-watch.service`. The binary's
    `--version` reports the release version.
 
-The OpenSpec change `enable-release-please` lists what to do before turning the
-automation on. Once it is on, use Conventional Commits in squash-merge titles and merge
-the release PR instead; release-please then owns `CHANGELOG.md`.
-
 ## Repository setup
 
 In **Settings → Actions → General → Workflow permissions**,
