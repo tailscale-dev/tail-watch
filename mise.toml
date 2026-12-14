@@ -18,8 +18,8 @@ description = "Run tests"
 run = "go test ./..."
 
 [tasks.lint]
-description = "Run golangci-lint"
-run = "golangci-lint run ./..."
+description = "Verify the golangci-lint config, then run golangci-lint"
+run = ["golangci-lint config verify", "golangci-lint run ./..."]
 
 [tasks.check]
 description = "Build, test, and lint"
