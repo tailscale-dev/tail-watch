@@ -323,8 +323,8 @@ A sink is a notification destination. For delivery behavior, see
 | `group_wait` | duration | no | `10s` | How long to collect events into one request. Greater than 0. |
 
 Exactly one of `url_env`, `url_file`, and `url_setec` must be set, except for a
-`pagerduty` sink, which sets exactly one of `routing_key_env` and
-`routing_key_file` instead. Values from a file or from setec have surrounding
+`pagerduty` sink, which sets exactly one of `routing_key_env`, `routing_key_file`
+and `routing_key_setec` instead. Values from a file or from setec have surrounding
 whitespace trimmed. All secrets are read again on every send. A file or
 environment value is picked up with no restart. A setec value is picked up
 after the next `collector.setec.poll_interval`.
@@ -406,14 +406,16 @@ route's `mention` is not printed on a Teams card. See
 
 | Key | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `routing_key_env` | string | one of `routing_key_env`, `routing_key_file` | | Environment variable holding the Events API v2 integration key. |
-| `routing_key_file` | string | one of `routing_key_env`, `routing_key_file` | | File holding the integration key. |
+| `routing_key_env` | string | one of `routing_key_env`, `routing_key_file`, `routing_key_setec` | | Environment variable holding the Events API v2 integration key. |
+| `routing_key_file` | string | one of `routing_key_env`, `routing_key_file`, `routing_key_setec` | | File holding the integration key. |
+| `routing_key_setec` | string | one of `routing_key_env`, `routing_key_file`, `routing_key_setec` | | setec secret name holding the integration key. |
 | `region` | string | no | `us` | `us` or `eu`. Selects `events.pagerduty.com` or `events.eu.pagerduty.com`. |
 | `status_url` | string | no | empty | Base URL. The trigger links to `<status_url>/#<target>`. |
 
-A `pagerduty` sink rejects `url_env`, `url_file`, `secret_env`, `secret_file`,
-`headers_env`, `batch`, `max_batch`, `group_wait` and `mention_on_page`. Other
-sink types reject `routing_key_env`, `routing_key_file` and `region`. See
+A `pagerduty` sink rejects every `url_*`, `secret_*` and `headers_*` key, and
+`batch`, `max_batch`, `group_wait` and `mention_on_page`. Other sink types
+reject `routing_key_env`, `routing_key_file`, `routing_key_setec` and `region`.
+See
 [Send alerts to PagerDuty](../how-to/pagerduty-sink.md).
 
 ## `heartbeat`
@@ -435,10 +437,11 @@ out after 10s, and a non-2xx response or an error is counted in
 ## Secret resolution
 
 At server startup, every `url_env`, `url_file`, `url_setec`, `routing_key_env`,
-`routing_key_file`, `secret_env`, `secret_file`, `secret_setec`, `headers_env`
-value, `headers_setec` value, and the heartbeat URL must resolve to a non-empty
-value, or startup exits with an error. `check-config` and `--once` do not
-resolve secrets and do not contact a setec server. `check-config` prints each
-sink's name, type, filters, and queue mode, and never a secret value. A
-`url_setec` sink also prints
-`url=setec:<name>`. See [Read secrets from setec](../how-to/setec-secrets.md).
+`routing_key_file`, `routing_key_setec`, `secret_env`, `secret_file`,
+`secret_setec`, `headers_env` value, `headers_setec` value, and the heartbeat
+URL must resolve to a non-empty value, or startup exits with an error.
+`check-config` and `--once` do not resolve secrets and do not contact a setec
+server. `check-config` prints each sink's name, type, filters, and queue mode,
+and never a secret value. A `url_setec` sink also prints `url=setec:<name>`,
+and a `routing_key_setec` sink prints `routing_key=setec:<name>`.
+See [Read secrets from setec](../how-to/setec-secrets.md).

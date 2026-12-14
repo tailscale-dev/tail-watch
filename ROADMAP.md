@@ -23,7 +23,7 @@ Phase 2 of the original design, ordered by value to an operator who already runs
 
 - [ ] PagerDuty sink: Events API v2, `dedup_key` set to `target/check` so recoveries
   auto-resolve. Implemented and tested on branch `pagerduty-sink`; it stays there until a
-  PagerDuty account lets us run the live check (task 6.4 of `add-pagerduty-sink`) [M]
+  PagerDuty account lets us run the live check (task 7.4 of `add-pagerduty-sink`) [M]
 - [ ] incident.io sink: HTTP alert source, `firing` and `resolved` paired by
   `deduplication_key`. OpenSpec change `add-incidentio-sink` drafted [M]
 - [x] TLS expiry check. Also covers the `*.ts.net`

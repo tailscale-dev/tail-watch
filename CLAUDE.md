@@ -96,6 +96,10 @@
   coordinator and per-sink workers), `deliver.go` (shared retry loop), `sink.go`,
   `webhook.go`, `slack.go`, `teams.go`, `pagerduty.go`, `heartbeat.go`, `notifytest.go`,
   `notify_metrics.go`, and sink schema in `config_sinks.go`.
+- Every sink secret with `*_env` and `*_file` keys also takes a `*_setec` key (the
+  `setec-secrets` spec). The setec store reads a sink's secrets from
+  `SinkConfig.secretRefs()`, and `bindSecrets` and `setecKeysOnSink` list the same fields,
+  so a new secret goes into all three or it is never fetched.
 - One `notifier` mutex guards the whole `book` (incidents plus queues), and every mutation
   commits the snapshot under it, so workers only see durable intents after the commit.
   `ObserveTransition` only writes the 4096-slot intake channel; never add I/O to it.

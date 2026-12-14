@@ -201,30 +201,31 @@ type rawMatch struct {
 }
 
 type rawSink struct {
-	Name           string            `yaml:"name"`
-	Type           string            `yaml:"type"`
-	URLEnv         string            `yaml:"url_env"`
-	URLFile        string            `yaml:"url_file"`
-	URLSetec       string            `yaml:"url_setec"`
-	SecretEnv      string            `yaml:"secret_env"`
-	SecretFile     string            `yaml:"secret_file"`
-	SecretSetec    string            `yaml:"secret_setec"`
-	HeadersEnv     map[string]string `yaml:"headers_env"`
-	HeadersSetec   map[string]string `yaml:"headers_setec"`
-	MinSeverity    string            `yaml:"min_severity"`
-	Events         []string          `yaml:"events"`
-	Match          rawMatch          `yaml:"match"`
-	MaxAge         yamlDuration      `yaml:"max_age"`
-	Queue          string            `yaml:"queue"`
-	QueueSize      *int              `yaml:"queue_size"`
-	Batch          *bool             `yaml:"batch"`
-	GroupWait      yamlDuration      `yaml:"group_wait"`
-	MaxBatch       *int              `yaml:"max_batch"`
-	MentionOnPage  string            `yaml:"mention_on_page"`
-	StatusURL      string            `yaml:"status_url"`
-	RoutingKeyEnv  string            `yaml:"routing_key_env"`
-	RoutingKeyFile string            `yaml:"routing_key_file"`
-	Region         string            `yaml:"region"`
+	Name            string            `yaml:"name"`
+	Type            string            `yaml:"type"`
+	URLEnv          string            `yaml:"url_env"`
+	URLFile         string            `yaml:"url_file"`
+	URLSetec        string            `yaml:"url_setec"`
+	SecretEnv       string            `yaml:"secret_env"`
+	SecretFile      string            `yaml:"secret_file"`
+	SecretSetec     string            `yaml:"secret_setec"`
+	HeadersEnv      map[string]string `yaml:"headers_env"`
+	HeadersSetec    map[string]string `yaml:"headers_setec"`
+	MinSeverity     string            `yaml:"min_severity"`
+	Events          []string          `yaml:"events"`
+	Match           rawMatch          `yaml:"match"`
+	MaxAge          yamlDuration      `yaml:"max_age"`
+	Queue           string            `yaml:"queue"`
+	QueueSize       *int              `yaml:"queue_size"`
+	Batch           *bool             `yaml:"batch"`
+	GroupWait       yamlDuration      `yaml:"group_wait"`
+	MaxBatch        *int              `yaml:"max_batch"`
+	MentionOnPage   string            `yaml:"mention_on_page"`
+	StatusURL       string            `yaml:"status_url"`
+	RoutingKeyEnv   string            `yaml:"routing_key_env"`
+	RoutingKeyFile  string            `yaml:"routing_key_file"`
+	RoutingKeySetec string            `yaml:"routing_key_setec"`
+	Region          string            `yaml:"region"`
 }
 
 type rawHeartbeat struct {
@@ -271,7 +272,7 @@ func resolveSink(errs *[]error, i int, rs rawSink, stateDir string, seen map[str
 		MaxBatch:      defaultMaxBatch,
 		MentionOnPage: rs.MentionOnPage,
 		StatusURL:     rs.StatusURL,
-		RoutingKey:    secretRef{Env: rs.RoutingKeyEnv, File: rs.RoutingKeyFile, Setec: "", src: nil},
+		RoutingKey:    secretRef{Env: rs.RoutingKeyEnv, File: rs.RoutingKeyFile, Setec: rs.RoutingKeySetec, src: nil},
 		Region:        "",
 	}
 	switch {
@@ -292,8 +293,9 @@ func resolveSink(errs *[]error, i int, rs rawSink, stateDir string, seen map[str
 		fail("type", "type %q must be webhook, slack, teams or pagerduty", rs.Type)
 	}
 	if rs.Type == sinkPagerDuty {
-		if (rs.RoutingKeyEnv == "") == (rs.RoutingKeyFile == "") {
-			fail("routing_key", "exactly one of routing_key_env or routing_key_file is required")
+		if secretSourceCount(rs.RoutingKeyEnv, rs.RoutingKeyFile, rs.RoutingKeySetec) != 1 {
+			fail("routing_key", "exactly one of routing_key_env, routing_key_file or routing_key_setec is required%s",
+				setSourcesNote("routing_key", rs.RoutingKeyEnv, rs.RoutingKeyFile, rs.RoutingKeySetec))
 		}
 	} else if secretSourceCount(rs.URLEnv, rs.URLFile, rs.URLSetec) != 1 {
 		fail("url", "exactly one of url_env, url_file or url_setec is required%s",
@@ -369,6 +371,7 @@ func resolveSinkTypeKeys(fail func(key, format string, args ...any), rs rawSink)
 	rejectSetKeys(fail, rs.Type, []presentKey{
 		{key: "routing_key_env", set: rs.RoutingKeyEnv != ""},
 		{key: "routing_key_file", set: rs.RoutingKeyFile != ""},
+		{key: "routing_key_setec", set: rs.RoutingKeySetec != ""},
 		{key: "region", set: rs.Region != ""},
 	})
 }
@@ -518,7 +521,7 @@ func resolveHeartbeat(errs *[]error, rh *rawHeartbeat) *HeartbeatConfig {
 	return hb
 }
 
-// bindSecrets attaches src to every URL, HMAC secret, header and heartbeat
+// bindSecrets attaches src to every URL, HMAC secret, routing key, header and heartbeat
 // ref. Env and file refs ignore src. Header map entries are copied because
 // ranging a map yields values, not references.
 func (c *Config) bindSecrets(src secretSource) {
@@ -528,6 +531,7 @@ func (c *Config) bindSecrets(src secretSource) {
 	for i := range c.Sinks {
 		c.Sinks[i].URL.src = src
 		c.Sinks[i].Secret.src = src
+		c.Sinks[i].RoutingKey.src = src
 		for name, ref := range c.Sinks[i].Headers {
 			ref.src = src
 			c.Sinks[i].Headers[name] = ref
@@ -830,6 +834,9 @@ func describeSink(s SinkConfig) string {
 	}
 	if s.URL.Setec != "" {
 		line += " url=setec:" + s.URL.Setec
+	}
+	if s.RoutingKey.Setec != "" {
+		line += " routing_key=setec:" + s.RoutingKey.Setec
 	}
 	return line
 }

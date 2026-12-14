@@ -20,8 +20,8 @@ PagerDuty until a person closes it.
   recovery resolves the alert its down opened.
 - Map tail-watch severity to PagerDuty severity: `page` to `critical`,
   `warn` to `warning`, `info` to `info`.
-- Read the integration (routing) key from `routing_key_env` or
-  `routing_key_file`. The key is added to the request at send time and is
+- Read the integration (routing) key from `routing_key_env`,
+  `routing_key_file` or `routing_key_setec`. The key is added to the request at send time and is
   never part of a queued body, so it is not written to
   `notification-state.json`.
 - Send one event per request. There is no grouping, so `group_wait`,
@@ -70,7 +70,8 @@ Non-goals:
 - `notification-delivery`: the "Secret handling" requirement names sink URLs,
   HMAC secrets and header values. It adds the PagerDuty routing key, and says
   that a secret which travels in a request body is injected at send time and
-  never queued or persisted.
+  never queued or persisted. The delta starts from the live requirement, which
+  the setec change already extended to `*_setec` keys.
 
 `notify-test` needs no requirement change: it already sends through each
 sink's real delivery code, and the PagerDuty trigger-then-resolve pair is
@@ -80,19 +81,18 @@ specified in `pagerduty-sink`.
 
 - Code: new `cmd/tail-watch/pagerduty.go` and `pagerduty_test.go`.
   `config_sinks.go` accepts `type: pagerduty`, the `routing_key_env` /
-  `routing_key_file` and `region` keys, relaxes the "exactly one of
-  `url_env` or `url_file`" rule for this type, and validates `events`.
-  `checkSecrets` reads the routing key. `sink.go` constructs the sink.
+  `routing_key_file` / `routing_key_setec` and `region` keys, relaxes the
+  "exactly one of `url_env`, `url_file` or `url_setec`" rule for this type,
+  and validates `events`. `checkSecrets` reads the routing key. `setec.go`
+  declares and binds a setec routing key. `sink.go` constructs the sink.
   `notifytest.go` needs no new branch because the sink performs the resolve.
-- Config: `type: pagerduty` plus `routing_key_env` / `routing_key_file`,
+- Config: `type: pagerduty` plus `routing_key_env` / `routing_key_file` /
+  `routing_key_setec`,
   `region`, `status_url`, and the shared routing and queue keys.
 - Network: outbound HTTPS to `events.pagerduty.com` or
   `events.eu.pagerduty.com` through the shared sink client (no redirect
   following, 10s timeout).
-- Dependencies: no new modules. The govulncheck step (task 6.2) bumps Go to
-  1.27.2 and `golang.org/x/crypto`, `x/net` and `x/sys`, updating `go.mod`,
-  `go.sum`, `mise.toml` and the `Dockerfile` together. The public event
-  payload is unchanged.
+- Dependencies: no new modules. The public event payload is unchanged.
 - Docs: a how-to, the sink tables in the config reference, the docs index,
   the troubleshooting table, the example config, and the `ROADMAP.md` item.
 - UI: unchanged. `GET /sinks` already returns the configured `type`.

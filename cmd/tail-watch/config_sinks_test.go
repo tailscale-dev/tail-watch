@@ -135,12 +135,12 @@ func TestSinkValidation(t *testing.T) {
 		{
 			"pagerduty both keys",
 			"sinks:\n  - {name: a, type: pagerduty, routing_key_env: K, routing_key_file: /f}",
-			"exactly one of routing_key_env or routing_key_file",
+			"exactly one of routing_key_env, routing_key_file or routing_key_setec",
 		},
 		{
 			"pagerduty no key",
 			"sinks:\n  - {name: a, type: pagerduty}",
-			"exactly one of routing_key_env or routing_key_file",
+			"exactly one of routing_key_env, routing_key_file or routing_key_setec",
 		},
 		{
 			"pagerduty url",
@@ -176,6 +176,16 @@ func TestSinkValidation(t *testing.T) {
 			"pagerduty started",
 			"sinks:\n  - {name: a, type: pagerduty, routing_key_env: K, events: [target.down, collector.started]}",
 			"collector.started is not valid for a pagerduty sink",
+		},
+		{
+			"pagerduty two keys name them",
+			"sinks:\n  - {name: a, type: pagerduty, routing_key_env: K, routing_key_setec: s}",
+			"routing_key_env and routing_key_setec are set",
+		},
+		{
+			"webhook routing_key_setec",
+			"sinks:\n  - {name: a, type: webhook, url_env: U, routing_key_setec: s}",
+			"routing_key_setec is not valid for a webhook sink",
 		},
 		{
 			"pagerduty url_setec",
@@ -924,6 +934,17 @@ func TestCheckConfigSetec(t *testing.T) {
 		}
 		if strings.Contains(stdout.String(), "https://hooks.example") {
 			t.Fatalf("printed a value:\n%s", stdout.String())
+		}
+	})
+	t.Run("prints the routing key name offline", func(t *testing.T) {
+		path := writeCfg(t, "collector:\n  setec:\n    server: https://setec.example.ts.net\n"+target+
+			"sinks:\n  - {name: pd, type: pagerduty, routing_key_setec: tail-watch/pd-key}\n")
+		var stdout, stderr strings.Builder
+		if code := run([]string{"check-config", "--config", path}, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "routing_key=setec:tail-watch/pd-key") {
+			t.Fatalf("stdout %s", stdout.String())
 		}
 	})
 	t.Run("local only", func(t *testing.T) {

@@ -31,7 +31,9 @@ sinks:
 ```
 
 - `routing_key_env` names the variable that holds the integration key. Use
-  `routing_key_file` for a file instead. Set exactly one of them.
+  `routing_key_file` for a file, or `routing_key_setec` for a secret on a setec
+  server (see [Read secrets from setec](setec-secrets.md)). Set exactly one of
+  them.
 - `region` is `us` (the default) or `eu`. `us` posts to
   `https://events.pagerduty.com/v2/enqueue`. `eu` posts to
   `https://events.eu.pagerduty.com/v2/enqueue`.

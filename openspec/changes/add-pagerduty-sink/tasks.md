@@ -30,10 +30,17 @@
 - [x] 5.3 Add an `ops-pagerduty` sink to `examples/tail-watch.yaml`. Verify `mise exec -- go run ./cmd/tail-watch check-config --config examples/tail-watch.yaml` exits 0 with `PD_ROUTING_KEY` unset.
 - [x] 5.4 Add `pagerduty.go` to the notification file list in `CLAUDE.md`. Verify `markdownlint-cli2` passes.
 
-## 6. Validation
+## 6. setec routing key (`cmd/tail-watch/config_sinks.go`, `cmd/tail-watch/setec.go`)
 
-- [x] 6.1 Run `mise run build`, `mise exec -- go vet ./...` and `mise run test`. Verify all three succeed.
-- [x] 6.2 Run `mise run lint` and `mise exec -- go run golang.org/x/vuln/cmd/govulncheck@latest ./...`. Verify zero lint issues and no reachable vulnerabilities.
-- [x] 6.3 Run `markdownlint-cli2` on `docs/`, `README.md`, `CLAUDE.md`, `ROADMAP.md` and `openspec/changes/add-pagerduty-sink/`, and `mise exec -- openspec validate add-pagerduty-sink --strict`. Verify both pass.
-- [ ] 6.4 Run `tail-watch notify-test` and a real down and recovery against a PagerDuty account with an Events API v2 integration, in both the `us` and `eu` regions if the account allows. Verify the incident opens with the expected summary, severity and link, the recovery resolves the same incident, a `Retry-After` from PagerDuty is honored, and the test event opens and resolves without paging. Record anything that differs from `design.md` there. This needs a PagerDuty account, which the project does not have yet.
-- [ ] 6.5 Tick the PagerDuty item in `ROADMAP.md` and remove its branch note once 6.4 passes and the branch is merged. Verify `markdownlint-cli2` passes.
+- [x] 6.1 Add `routing_key_setec` to `rawSink` and the routing key `secretRef`, check "exactly one of `routing_key_env`, `routing_key_file` or `routing_key_setec`" with `secretSourceCount` and `setSourcesNote`, reject `url_setec`, `secret_setec` and `headers_setec` on a PagerDuty sink and `routing_key_setec` on the others, in `cmd/tail-watch/config_sinks.go`. Verify cases in `TestSinkValidation` in `cmd/tail-watch/config_sinks_test.go`: env and setec together, setec on a webhook, `url_setec` on PagerDuty.
+- [x] 6.2 Add `SinkConfig.secretRefs` in `cmd/tail-watch/setec.go` and read it in `sinkNamesSetec`, `setecSecretNames` and `sinkUsesSetec`; bind `RoutingKey` in `bindSecrets` in `cmd/tail-watch/config_sinks.go`. Verify `TestNotifyTestPagerDutySetecKey` in `cmd/tail-watch/notifytest_test.go`: a fake setec server supplies the key, both requests carry it, and the output never prints it.
+- [x] 6.3 Add `routing_key_setec` to `setecKeysOnSink` in `cmd/tail-watch/setec.go` and print `routing_key=setec:<name>` in `describeSink` in `cmd/tail-watch/config_sinks.go`. Verify the local-only case in `cmd/tail-watch/config_test.go` and the `check-config` case in `TestCheckConfigSetec`.
+- [x] 6.4 Document `routing_key_setec` in `docs/reference/config.md`, `docs/how-to/pagerduty-sink.md` and `docs/how-to/setec-secrets.md`. Verify `markdownlint-cli2` passes.
+
+## 7. Validation
+
+- [x] 7.1 Run `mise run build`, `mise exec -- go vet ./...` and `mise run test`. Verify all three succeed.
+- [x] 7.2 Run `mise run lint` and `mise exec -- go run golang.org/x/vuln/cmd/govulncheck@latest ./...`. Verify zero lint issues and no reachable vulnerabilities.
+- [x] 7.3 Run `markdownlint-cli2` on `docs/`, `README.md`, `CLAUDE.md`, `ROADMAP.md` and `openspec/changes/add-pagerduty-sink/`, and `mise exec -- openspec validate add-pagerduty-sink --strict`. Verify both pass.
+- [ ] 7.4 Run `tail-watch notify-test` and a real down and recovery against a PagerDuty account with an Events API v2 integration, in both the `us` and `eu` regions if the account allows. Verify the incident opens with the expected summary, severity and link, the recovery resolves the same incident, a `Retry-After` from PagerDuty is honored, and the test event opens and resolves without paging. Record anything that differs from `design.md` there. This needs a PagerDuty account, which the project does not have yet.
+- [ ] 7.5 Tick the PagerDuty item in `ROADMAP.md` and remove its branch note once 7.4 passes and the branch is merged. Verify `markdownlint-cli2` passes.

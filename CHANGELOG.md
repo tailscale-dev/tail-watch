@@ -6,6 +6,12 @@
 
 ### Added
 
+- A `pagerduty` sink opens a PagerDuty alert through the Events API v2 on
+  `target.down` and resolves it on `target.recovered`, with `dedup_key`
+  `<target>/<check>`. The integration key comes from `routing_key_env`,
+  `routing_key_file` or `routing_key_setec`, is added at send time and is never
+  queued. `region: eu` posts to the EU endpoint. See
+  [Send alerts to PagerDuty](docs/how-to/pagerduty-sink.md).
 - `tls:<port>` checks the certificate a service presents. It fails when the leaf expires
   within 7 days or is not yet valid, and it verifies the owning peer's MagicDNS name, so a
   Tailscale IP, a short name and a `*.ts.net` name all work. `insecure_tls` skips chain and

@@ -265,6 +265,35 @@ func TestNotifyTestSetecURLSelectedSink(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // replaces the setec HTTP client.
+func TestNotifyTestPagerDutySetecKey(t *testing.T) {
+	const secret = "pd-setec-key-do-not-print"
+	fake := newSetecFake()
+	fake.set("prod/pd/key", secret)
+	srv := startSetecTLS(t, fake)
+	path := writeCfg(t, "collector:\n  setec:\n    server: "+srv.URL+"\n"+
+		"targets:\n  - {name: nas, addr: 10.0.0.1, checks: [icmp]}\n"+
+		"sinks:\n  - {name: ops-pagerduty, type: pagerduty, routing_key_setec: prod/pd/key}\n")
+	for _, extra := range [][]string{nil, {"--sink", "ops-pagerduty"}} {
+		rc := newReceiver(t, http.StatusAccepted, http.StatusAccepted)
+		var out, errOut strings.Builder
+		code := runNotifyTestWith(append([]string{"--config", path}, extra...), &out, &errOut, notifyTestDeps{
+			identity: staticIdentity, env: nil, clock: nil, newSink: pagerDutyTestSink(rc),
+		})
+		if code != 0 || rc.count() != 2 || !strings.Contains(out.String(), "ops-pagerduty pagerduty 202") {
+			t.Fatalf("%v: exit %d requests %d\n%s\n%s", extra, code, rc.count(), out.String(), errOut.String())
+		}
+		if strings.Contains(out.String(), secret) || strings.Contains(errOut.String(), secret) {
+			t.Fatalf("%v: output leaks the key\n%s\n%s", extra, out.String(), errOut.String())
+		}
+		for i := range rc.count() {
+			if got := decodePD(t, rc.request(i).Body).RoutingKey; got != secret {
+				t.Fatalf("%v: request %d routing_key %q, want the setec value", extra, i, got)
+			}
+		}
+	}
+}
+
 func TestNotifyTestSetecUnreachable(t *testing.T) {
 	withSetecTimeout(t, 500*time.Millisecond)
 	rc := newReceiver(t)

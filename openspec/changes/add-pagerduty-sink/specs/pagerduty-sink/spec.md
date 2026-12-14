@@ -10,12 +10,15 @@ severity mapping, and the same delivery policy as the other sinks.
 
 ### Requirement: PagerDuty sink configuration
 
-A sink with `type: pagerduty` SHALL require exactly one of `routing_key_env`
-or `routing_key_file` naming the Events API v2 integration key, and SHALL
-accept `region` (`us` or `eu`, default `us`), `status_url`, `events`, and the
-shared routing and queue keys. It SHALL NOT accept `url_env`, `url_file`,
-`secret_env`, `secret_file`, `headers_env`, `batch`, `max_batch`,
-`group_wait` or `mention_on_page`. `events`, when set, SHALL list only
+A sink with `type: pagerduty` SHALL require exactly one of `routing_key_env`,
+`routing_key_file` or `routing_key_setec` naming the Events API v2
+integration key, and SHALL accept `region` (`us` or `eu`, default `us`),
+`status_url`, `events`, and the shared routing and queue keys. It SHALL NOT
+accept `url_env`, `url_file`, `url_setec`, `secret_env`, `secret_file`,
+`secret_setec`, `headers_env`, `headers_setec`, `batch`, `max_batch`,
+`group_wait` or `mention_on_page`, and the other sink types SHALL NOT accept
+`routing_key_env`, `routing_key_file`, `routing_key_setec` or `region`.
+`events`, when set, SHALL list only
 `target.down` and `target.recovered`; when unset it SHALL default to those
 two.
 
@@ -24,10 +27,34 @@ two.
 - **WHEN** a PagerDuty sink sets both `routing_key_env` and `routing_key_file`
 - **THEN** config loading fails with an error naming the sink
 
+#### Scenario: Env and setec key sources
+
+- **WHEN** a PagerDuty sink sets both `routing_key_env` and `routing_key_setec`
+- **THEN** config loading fails with an error naming the sink and both keys
+
 #### Scenario: No key source
 
-- **WHEN** a PagerDuty sink sets neither `routing_key_env` nor `routing_key_file`
+- **WHEN** a PagerDuty sink sets none of `routing_key_env`, `routing_key_file`
+  and `routing_key_setec`
 - **THEN** config loading fails with an error naming the sink
+
+#### Scenario: Key from setec
+
+- **WHEN** a PagerDuty sink sets `routing_key_setec: prod/pd/key` and the setec
+  server holds that secret
+- **THEN** each request's `routing_key` is the secret's value, `check-config`
+  prints `routing_key=setec:prod/pd/key`, and neither prints the value
+
+#### Scenario: Setec key in local-only mode
+
+- **WHEN** `collector.local_only` is `true` and a PagerDuty sink sets
+  `routing_key_setec`
+- **THEN** config loading fails naming `routing_key_setec` and the sink
+
+#### Scenario: Routing key on another sink
+
+- **WHEN** a webhook sink sets `routing_key_setec`
+- **THEN** config loading fails with an error naming the sink and key
 
 #### Scenario: Webhook URL on PagerDuty
 
