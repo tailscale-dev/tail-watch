@@ -18,7 +18,8 @@ tail-watch leaves the alert open in incident.io until a person closes it.
   `status: resolved`. Both carry `deduplication_key` `<target>/<check>`, so a
   recovery resolves the alert its down opened.
 - Send the alert source token in an `Authorization: Bearer` header. Read it
-  from `token_env` or `token_file`. It is never part of a queued body, so it
+  from `token_env`, `token_file` or `token_setec`. It is never part of a
+  queued body, so it
   is not written to `notification-state.json`.
 - Take the alert source config id from `alert_source_id`. It is not secret; it
   is part of the URL path.
@@ -34,12 +35,12 @@ tail-watch leaves the alert open in incident.io until a person closes it.
   exercises the real token and alert source without leaving an alert behind.
 - Document the sink and add an example.
 
-The token is a `secretRef` (`cmd/tail-watch/config_sinks.go`), so it inherits
-every source `secretRef` supports. This change does not add one. It is
-independent of `add-setec-secrets`, which extends `secretRef` with a setec
-source: this change can land before or after it, and needs no edit either way.
+The token is a `secretRef` (`cmd/tail-watch/config_sinks.go`) set by
+`token_env`, `token_file` or `token_setec`. The setec source has landed, and
+`setec-secrets` requires a `*_setec` form for every secret key, so this change
+adds `token_setec` and wires the token into the setec store.
 
-This adds a ROADMAP.md near-term item, "incident.io sink", and ticks it. It
+This ticks the ROADMAP.md near-term item "incident.io sink". It
 follows the delivery pattern in `webhook-sink` and `slack-sink`, the retry,
 `Retry-After` and permanent-failure rules in `notification-delivery`, and the
 firing/resolved lifecycle reasoning of the PagerDuty change
@@ -61,7 +62,6 @@ Non-goals:
 - Alert source attributes, priorities, teams or escalation paths. Those are
   configured in incident.io against the alert source.
 - A regional or self-hosted endpoint. incident.io documents a single base URL.
-- The setec secret source itself (`add-setec-secrets`).
 - Sharing alert state across collectors (CONTEXT.md boundary). Two collectors
   that watch the same target and check use the same `deduplication_key` and so
   share one alert, which is incident.io's behavior, not tail-watch state.
@@ -94,11 +94,11 @@ sink's real delivery code, and the fire-then-resolve pair is specified in
   the token. `sink.go` constructs the sink. `notifytest.go` needs no new
   branch because the sink performs the resolve.
 - Config: `type: incidentio` plus `alert_source_id`, `token_env` /
-  `token_file`, `status_url`, and the shared routing and queue keys.
+  `token_file` / `token_setec`, `status_url`, and the shared routing and queue keys.
 - Network: outbound HTTPS to `api.incident.io` through the shared sink client
   (no redirect following, 10s timeout).
 - Dependencies: none. The public event payload is unchanged. Ordering with
-  `add-setec-secrets`: none; either may land first.
+  `add-pagerduty-sink`: either may land first; see design D1.
 - Docs: a how-to, the sink tables in the config reference, the docs index, the
   troubleshooting table, the example config, `CLAUDE.md` file list, and a
   `ROADMAP.md` item.

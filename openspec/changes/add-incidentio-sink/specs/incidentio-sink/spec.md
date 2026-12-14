@@ -11,12 +11,14 @@ behavior, and the same delivery policy as the other sinks.
 ### Requirement: incident.io sink configuration
 
 A sink with `type: incidentio` SHALL require `alert_source_id`, matching
-`[A-Za-z0-9_-]+`, and exactly one of `token_env` or `token_file` naming the
-alert source token. The token SHALL be a `secretRef`, so it accepts every
-source that type supports. The sink SHALL accept `status_url`, `events`, and
-the shared routing and queue keys. It SHALL NOT accept `url_env`, `url_file`,
-`secret_env`, `secret_file`, `headers_env`, `batch`, `max_batch`,
-`group_wait` or `mention_on_page`. `events`, when set, SHALL list only
+`[A-Za-z0-9_-]+`, and exactly one of `token_env`, `token_file` or
+`token_setec` naming the alert source token. The sink SHALL accept
+`status_url`, `events`, and the shared routing and queue keys. It SHALL NOT
+accept `url_env`, `url_file`, `url_setec`, `secret_env`, `secret_file`,
+`secret_setec`, `headers_env`, `headers_setec`, `batch`, `max_batch`,
+`group_wait` or `mention_on_page`, and the other sink types SHALL NOT accept
+`alert_source_id`, `token_env`, `token_file` or `token_setec`. `events`,
+when set, SHALL list only
 `target.down` and `target.recovered`; when unset it SHALL default to those
 two.
 
@@ -25,10 +27,30 @@ two.
 - **WHEN** an incident.io sink sets both `token_env` and `token_file`
 - **THEN** config loading fails with an error naming the sink
 
+#### Scenario: Env and setec token sources
+
+- **WHEN** an incident.io sink sets both `token_env` and `token_setec`
+- **THEN** config loading fails with an error naming the sink and both keys
+
 #### Scenario: No token source
 
-- **WHEN** an incident.io sink sets neither `token_env` nor `token_file`
+- **WHEN** an incident.io sink sets none of `token_env`, `token_file` and
+  `token_setec`
 - **THEN** config loading fails with an error naming the sink
+
+#### Scenario: Token from setec
+
+- **WHEN** an incident.io sink sets `token_setec: prod/iio/token` and the setec
+  server holds that secret
+- **THEN** each request's `Authorization` header is `Bearer <value>`,
+  `check-config` prints `token=setec:prod/iio/token`, and neither prints the
+  value
+
+#### Scenario: Setec token in local-only mode
+
+- **WHEN** `collector.local_only` is `true` and an incident.io sink sets
+  `token_setec`
+- **THEN** config loading fails naming `token_setec` and the sink
 
 #### Scenario: Missing alert source id
 
@@ -47,7 +69,7 @@ two.
 
 #### Scenario: Token key on another type
 
-- **WHEN** a webhook sink sets `token_env`
+- **WHEN** a webhook sink sets `token_env` or `token_setec`
 - **THEN** config loading fails with an error naming the sink and key
 
 #### Scenario: Flapping on incident.io

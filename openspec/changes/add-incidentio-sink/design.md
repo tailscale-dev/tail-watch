@@ -65,7 +65,7 @@ Checked against the incident.io API reference on 2026-10-16:
 - Changing `GET /sinks` or the monitor UI. `sinkViewOf` already returns the
   type and filters.
 - Refactoring `pagerduty.go`. See open question Q1.
-- Designing the setec source for `secretRef`.
+- Changing the setec source for `secretRef`.
 
 ## Decisions
 
@@ -76,8 +76,8 @@ No CONTEXT.md boundary is crossed:
 - *Reports failures; never acts on them.* An alert reports. Only `firing` and
   `resolved` are sent, and `resolved` mirrors tail-watch's own recovery.
 - *Secrets only in `*_env` / `*_file`; never logged, persisted or shown.* The
-  token is a `secretRef` set by `token_env` / `token_file`, read at send time
-  (D3). Any future `secretRef` source (for example setec) applies unchanged.
+  token is a `secretRef` set by `token_env`, `token_file` or `token_setec`,
+  read at send time (D3).
 - *No shared state between collectors.* The `deduplication_key` makes two
   collectors that watch the same target and check merge into one alert, and
   the first recovery resolves it for both. That is incident.io's dedup, and
@@ -93,26 +93,41 @@ relaxation `add-pagerduty-sink` makes. The generic "Secret handling"
 requirement is modified.
 
 Ordering with `add-pagerduty-sink`: both modify "Secret handling" and the
-per-type URL check. Whichever lands second rebases its delta; the edits are
-additive (one more named secret, one more type in the unknown-type error).
+per-type URL check. `openspec archive` replaces the whole requirement block
+with the delta. It refuses a delta that drops a scenario, but a sentence it
+drops is lost without a warning. Whichever change archives second rebuilds
+its delta from the archived spec first, so the PagerDuty routing key and the
+incident.io token both stay named. This delta was rebuilt from the text the
+setec change archived. In code the edits are additive (one more named secret,
+one more type in the unknown-type error).
 
 ### D2. Config
 
 `sinkIncidentIO = "incidentio"`. `rawSink` gains `AlertSourceID`
-(`alert_source_id`), `TokenEnv` (`token_env`) and `TokenFile` (`token_file`).
+(`alert_source_id`), `TokenEnv` (`token_env`), `TokenFile` (`token_file`) and
+`TokenSetec` (`token_setec`).
 `SinkConfig` gains `AlertSourceID string` and `Token secretRef`.
 
 - The type switch accepts it, and the unknown-type error lists the new type
   alongside the others.
-- The "exactly one of `url_env` or `url_file`" check moves behind a per-type
-  rule. For `incidentio` the checks are: `alert_source_id` set, and exactly
-  one of `token_env` or `token_file`. `url_env` / `url_file` are rejected. For
-  the other types, `alert_source_id`, `token_env` and `token_file` are
-  rejected.
+- The "exactly one of `url_env`, `url_file` or `url_setec`" check moves
+  behind a per-type rule. For `incidentio` the checks are: `alert_source_id`
+  set, and exactly one of `token_env`, `token_file` or `token_setec`, through
+  the `secretSourceCount` and `setSourcesNote` helpers. Every `url_*` key is
+  rejected. For the other types, `alert_source_id` and every `token_*` key
+  are rejected.
+- `token_setec` exists because `setec-secrets` requires a `*_setec` form for
+  every secret key that has `*_env` and `*_file` forms. The setec code names a
+  sink's secrets field by field, so `Token` is added to `setecSecretNames`,
+  `sinkNamesSetec`, `sinkUsesSetec` and `bindSecrets`. `add-pagerduty-sink`
+  folds the first three into `SinkConfig.secretRefs()`; whichever sink lands
+  second moves its field there when it rebases. `setecKeysOnSink` adds
+  `token_setec` so local-only mode rejects it. A missed field is never fetched,
+  so the end-to-end setec test is the guard.
 - `alert_source_id` must match `[A-Za-z0-9_-]+`, so it cannot alter the URL
   path. It is not a secret and appears in `check-config` output and logs.
-- `resolveSinkTypeKeys` rejects `secret_env`, `secret_file`, `headers_env`,
-  `batch`, `max_batch`, `group_wait` and `mention_on_page`: one event per
+- `resolveSinkTypeKeys` rejects `secret_*`, `headers_*`, `batch`,
+  `max_batch`, `group_wait` and `mention_on_page`: one event per
   request, no HMAC (auth is the bearer token), and no mentions.
   `status_url` stays valid and becomes `source_url`.
 - There is no `url` key: the host is fixed (a non-goal in the proposal), so an
@@ -123,7 +138,8 @@ additive (one more named secret, one more type in the unknown-type error).
 - `checkSecrets` resolves `Token` for an incident.io sink, so an unset
   variable stops startup and fails `notify-test` before any request.
   `check-config` does not read secrets, as today, and `describeSink` prints
-  `type=incidentio` and the alert source id, never the token.
+  `type=incidentio` and the alert source id, never the token. A `token_setec`
+  sink also prints `token=setec:<name>`.
 
 ### D3. Renderer and send-time token (`incidentio.go`)
 
@@ -264,7 +280,7 @@ Config table rows: both token sources, neither, no `alert_source_id`, a bad
 
 1. Ship the sink. Existing configs load as before.
 2. An operator creates an HTTP alert source in incident.io, copies its id and
-   token, stores the token in `token_env` or `token_file`, adds
+   token, stores the token in `token_env`, `token_file` or `token_setec`, adds
    `type: incidentio`, and runs `notify-test`.
 3. Rollback of the config is deleting that sink. Rollback of the binary
    requires that deletion first. Open alerts close only when a person
