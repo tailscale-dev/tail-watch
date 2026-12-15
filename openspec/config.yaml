@@ -36,6 +36,7 @@ rules:
   proposal:
     - Name the openspec/specs capabilities the change adds or modifies, and the ROADMAP.md item it delivers, if any.
     - List related ROADMAP.md items the change does not deliver as non-goals.
+    - State whether the change alters a claim in the root README.md (not docs/README.md) - check types, sink types, failure layers, alert states, deployment modes, requirements, UI capabilities, or the docs table - and which section; if it does not, say so in one line.
   specs:
     - Every requirement uses SHALL/MUST and has at least one scenario.
     - Name config keys, metric names, event types and payload fields exactly as the existing specs and docs/reference do.
@@ -44,4 +45,5 @@ rules:
   tasks:
     - Each task names the file(s) it touches.
     - Pair each behavior task with its test task.
+    - When the proposal says the root README.md changes, add a task that updates that README.md section, separate from any docs/README.md index task. TestREADMEAgrees fails when a check kind, sink type, failure layer or alert state is missing from it.
     - End with a validation group (go build, go vet, go test ./..., golangci-lint, govulncheck, markdownlint).
