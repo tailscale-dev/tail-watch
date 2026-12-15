@@ -109,6 +109,13 @@
 - When a config key, flag, metric, event field, or log message changes, update
   `reference/config.md`, `reference/cli.md`, `reference/metrics.md`,
   `reference/payload.md`, or `how-to/troubleshoot.md` in the same change.
+- `TestREADMEAgrees` (`readme_test.go`, not gated) ties the root `README.md` to code: the
+  checks bullet to `knownCheckKinds()` (the list `parseCheck` gates on) and its count
+  word, the alerts bullet to `knownSinkTypes()`, the layer bullet to the `layer*`
+  constants (an exhaustive `map[layer]bool`, so a new layer fails `exhaustive` lint until
+  it has an entry), and "How it works" to every `State`. A new check kind or sink type updates
+  `README.md` in the same change; a new sink type also needs a display name in the test's
+  `sinkNames`. `openspec/config.yaml` rules ask each proposal to state its root README impact.
 - `CONTEXT.md` holds the project's hard boundaries and `ROADMAP.md` the plan. The roadmap
   only pulls from GitHub: `/roadmap sync` links issues as they are filed and never pushes
   `roadmap/*` or `effort/*` labels (`gh` cannot reach this repo anyway).

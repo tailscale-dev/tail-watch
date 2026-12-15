@@ -16,8 +16,8 @@ suppressed NAS shown as "behind nyc-router"](docs/images/monitor-ui-list.png)
 
 ## What you get
 
-- **Four checks.** `icmp`, `tcp`, `http` (with an optional body match) and `tsping`,
-  each on its own interval and timeout.
+- **Five checks.** `icmp`, `tcp`, `http` (with an optional body match), `tsping` and
+  `tls` (certificate expiry), run on each target's interval and timeout.
 - **A named failure layer.** Every failed check is labeled `unrouted`, `control`,
   `tunnel`, `lan` or `service`, so the alert starts the diagnosis.
 - **Router-aware alerts.** tail-watch learns which subnet router a LAN target depends

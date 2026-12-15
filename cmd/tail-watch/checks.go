@@ -27,7 +27,10 @@ import (
 
 const (
 	checkICMP      = "icmp"
+	checkTCP       = "tcp"
+	checkHTTP      = "http"
 	checkTSPing    = "tsping"
+	checkTLS       = "tls"
 	httpBodyLimit  = 1 << 20
 	httpExcerpt    = 300
 	statusCacheTTL = 30 * time.Second
@@ -57,7 +60,16 @@ func parsePort(portStr, kind string) (int, error) {
 	return port, nil
 }
 
+// knownCheckKinds lists every check kind parseCheck accepts, in the order the
+// docs present them. A check string's kind is the text before its first colon.
+func knownCheckKinds() []string {
+	return []string{checkICMP, checkTCP, checkHTTP, checkTSPing, checkTLS}
+}
+
 func parseCheck(s string) (check, error) {
+	if kind, _, _ := strings.Cut(s, ":"); !slices.Contains(knownCheckKinds(), kind) {
+		return nil, fmt.Errorf("unknown check type %q", s)
+	}
 	switch {
 	case s == checkICMP:
 		return icmpCheck{}, nil
@@ -170,7 +182,7 @@ type tcpCheck struct {
 }
 
 func (c tcpCheck) String() string { return fmt.Sprintf("tcp:%d", c.port) }
-func (c tcpCheck) Kind() string   { return "tcp" }
+func (c tcpCheck) Kind() string   { return checkTCP }
 
 func (c tcpCheck) Run(ctx context.Context, env netEnv, t *Target) (Result, error) {
 	res := Result{Target: t, Check: c.String(), Kind: c.Kind(),
@@ -204,7 +216,7 @@ type tlsCheck struct {
 }
 
 func (c tlsCheck) String() string { return fmt.Sprintf("tls:%d", c.port) }
-func (c tlsCheck) Kind() string   { return "tls" }
+func (c tlsCheck) Kind() string   { return checkTLS }
 
 func (c tlsCheck) Run(ctx context.Context, env netEnv, t *Target) (Result, error) {
 	res := Result{Target: t, Check: c.String(), Kind: c.Kind(),
@@ -343,7 +355,7 @@ type httpCheck struct {
 }
 
 func (c httpCheck) String() string { return c.raw }
-func (c httpCheck) Kind() string   { return "http" }
+func (c httpCheck) Kind() string   { return checkHTTP }
 
 // httpStatusError is an HTTP check that received a status outside 2xx and 3xx.
 type httpStatusError struct {

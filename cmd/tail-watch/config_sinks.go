@@ -51,6 +51,11 @@ const (
 	EventTest      EventType = "test"
 )
 
+// knownSinkTypes lists every sink type the config accepts.
+func knownSinkTypes() []string {
+	return []string{sinkWebhook, sinkSlack, sinkTeams}
+}
+
 func knownEventTypes() []EventType {
 	return []EventType{EventDown, EventRecovered, EventFlapping, EventDegraded, EventStarted, EventTest}
 }
@@ -272,9 +277,7 @@ func resolveSink(errs *[]error, i int, rs rawSink, stateDir string, seen map[str
 			seen[rs.Name] = i
 		}
 	}
-	switch rs.Type {
-	case sinkWebhook, sinkSlack, sinkTeams:
-	default:
+	if !slices.Contains(knownSinkTypes(), rs.Type) {
 		fail("type", "type %q must be webhook, slack or teams", rs.Type)
 	}
 	if secretSourceCount(rs.URLEnv, rs.URLFile, rs.URLSetec) != 1 {
