@@ -29,6 +29,8 @@
 - [x] 5.2 Update `docs/reference/config.md`: `type` includes `pagerduty`, the `routing_key_env`, `routing_key_file` and `region` rows, the `events` default for PagerDuty, and the keys a PagerDuty sink rejects. Add the `pagerduty` value to the `type` label in `docs/reference/metrics.md` if it lists sink types. Verify `markdownlint-cli2` passes on both pages.
 - [x] 5.3 Add an `ops-pagerduty` sink to `examples/tail-watch.yaml`. Verify `mise exec -- go run ./cmd/tail-watch check-config --config examples/tail-watch.yaml` exits 0 with `PD_ROUTING_KEY` unset.
 - [x] 5.4 Add `pagerduty.go` to the notification file list in `CLAUDE.md`. Verify `markdownlint-cli2` passes.
+- [x] 5.5 Add `sinkPagerDuty` to `knownSinkTypes()` in `cmd/tail-watch/config_sinks.go` and a `PagerDuty` display name to `sinkNames` in `cmd/tail-watch/readme_test.go`, and name PagerDuty on the "One alert per outage" bullet of the root `README.md`. Verify `TestREADMEAgrees` passes.
+- [x] 5.6 Resolve the warn alert on an escalation (`reason: escalated`) and trigger the page as its own alert. Verify `TestPagerDutyEscalation` (another check, and the same check after its port closes) and the `recovered-escalated` golden in `cmd/tail-watch/pagerduty_test.go`, and document it in `docs/how-to/pagerduty-sink.md`.
 
 ## 6. setec routing key (`cmd/tail-watch/config_sinks.go`, `cmd/tail-watch/setec.go`)
 

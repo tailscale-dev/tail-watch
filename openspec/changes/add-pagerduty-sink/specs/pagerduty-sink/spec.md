@@ -120,7 +120,7 @@ check. When the result is still longer than 255 bytes, the whole `dedup_key`
 SHALL be the 64 hex characters of the SHA-256 of `<target name>/<check>`. The
 key thus stays stable and under the PagerDuty limit. A `trigger` and
 the `resolve` for the same incident SHALL carry the same `dedup_key`,
-including a `resolve` with `reason: removed`.
+including a `resolve` with `reason: removed` or `reason: escalated`.
 
 #### Scenario: Long check
 
@@ -140,6 +140,21 @@ including a `resolve` with `reason: removed`.
 
 - **WHEN** a configured target with an open incident is deleted from config
 - **THEN** the sink sends a `resolve` with the dedup key of its down
+
+#### Scenario: Escalation
+
+- **WHEN** a target's warn incident on `tls:443|14d|warn` escalates to a page
+  on `tls:443|3d|page`
+- **THEN** the sink sends a `resolve` with `dedup_key`
+  `<target>/tls:443|14d|warn`, then a `trigger` with `dedup_key`
+  `<target>/tls:443|3d|page` and severity `critical`
+
+#### Scenario: Escalation on the same check
+
+- **WHEN** a warn incident escalates to a page on the same check, because its
+  port closed
+- **THEN** the sink sends the `resolve` before the `trigger`, both with that
+  check's `dedup_key`, so PagerDuty opens a new alert at `critical`
 
 ### Requirement: Severity and details
 

@@ -57,11 +57,19 @@ stored in the queue or in `notification-state.json`.
 ## Dedup and shared alerts
 
 The `dedup_key` is `<target>/<check>`. A recovery sends `event_action: resolve`
-with that same key, including a recovery with `reason: removed`. When the key
+with that same key, including a recovery with `reason: removed` or
+`reason: escalated`. When the key
 would be longer than 255 bytes, the check part becomes the first 16 hex
 characters of the SHA-256 of the check. If the target name alone is too long
 for that, the whole key becomes the SHA-256 of `<target>/<check>` in hex. The
 component on the trigger stays the full check string.
+
+An escalation resolves the warn alert and triggers the page as its own alert.
+With `tls:443|14d|warn` and `tls:443|3d|page` on one target, PagerDuty sees a
+`warning` alert at 14 days, then a resolve of it and a `critical` alert at 3
+days. When the same check escalates, for example because the port closed, the
+resolve arrives first and the trigger opens a new alert. See
+[Warn before a certificate pages](tls-expiry-tiers.md).
 
 Two collectors that watch the same target and check share one PagerDuty alert,
 because they send the same `dedup_key`. The first recovery resolves it for

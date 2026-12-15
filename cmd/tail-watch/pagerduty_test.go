@@ -121,6 +121,10 @@ func TestPagerDutyGolden(t *testing.T) {
 			name: "recovered-removed", statusURL: "",
 			ev: newRecoveredEvent("evt_C2", goldenCollector(), inc, recAt, nil, reasonRemoved),
 		},
+		{
+			name: "recovered-escalated", statusURL: "",
+			ev: newRecoveredEvent("evt_C3", goldenCollector(), inc, recAt, nil, reasonEscalated),
+		},
 		{name: "long-error", ev: newDownEvent("evt_E1", goldenCollector(), longErr), statusURL: ""},
 		{name: "long-check", ev: newDownEvent("evt_L1", goldenCollector(), longCheck), statusURL: ""},
 		{name: "status-link", ev: down, statusURL: "https://monitor-nyc.example.ts.net:9109/"},
@@ -481,6 +485,48 @@ func TestPagerDutyDownThenResolve(t *testing.T) {
 	}
 	if down.DedupKey != "nyc-nas/tcp:445" || rec.Payload != nil {
 		t.Fatalf("dedup %q payload %v", rec.DedupKey, rec.Payload)
+	}
+}
+
+// An escalation reaches PagerDuty as a resolve of the warn alert and then a
+// trigger of the page, so the warn alert does not stay open. When the same
+// check escalates, the resolve comes first and the trigger opens a new alert.
+func TestPagerDutyEscalation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		pageCheck string
+		pageErr   error
+	}{
+		{name: "other check", pageCheck: pageTier, pageErr: expiringLeaf()},
+		{name: "same check", pageCheck: warnTier, pageErr: errors.New("dial tcp 100.64.0.7:443: connection refused")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := newReceiver(t, http.StatusAccepted, http.StatusAccepted, http.StatusAccepted)
+			t.Setenv("TW_PD_KEY", "pd-key-do-not-print")
+			h := pdReady(t, rc, pdSinkCfg(), "")
+			h.start(t)
+			now := h.clock.Now()
+			h.n.ObserveTransition(tieredTransition(t, 1, StateUp, warnTier, now))
+			page := tieredTransition(t, 2, StateDown, tc.pageCheck, now)
+			page.Err = tc.pageErr
+			h.n.ObserveTransition(page)
+			eventually(t, func() bool { return rc.count() == 3 })
+
+			warn, closed, paged := decodePD(t, rc.request(0).Body), decodePD(t, rc.request(1).Body),
+				decodePD(t, rc.request(2).Body)
+			warnKey, pageKey := pagerDutyDedupKey("nyc-nas", warnTier), pagerDutyDedupKey("nyc-nas", tc.pageCheck)
+			if warn.EventAction != pdActionTrigger || warn.DedupKey != warnKey ||
+				warn.Payload == nil || warn.Payload.Severity != pdSeverityWarning {
+				t.Fatalf("warn %+v", warn)
+			}
+			if closed.EventAction != pdActionResolve || closed.DedupKey != warnKey {
+				t.Fatalf("escalated close %+v", closed)
+			}
+			if paged.EventAction != pdActionTrigger || paged.DedupKey != pageKey ||
+				paged.Payload == nil || paged.Payload.Severity != pdSeverityCritical {
+				t.Fatalf("page %+v", paged)
+			}
+		})
 	}
 }
 

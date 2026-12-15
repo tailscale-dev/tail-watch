@@ -96,3 +96,6 @@ specified in `pagerduty-sink`.
 - Docs: a how-to, the sink tables in the config reference, the docs index,
   the troubleshooting table, the example config, and the `ROADMAP.md` item.
 - UI: unchanged. `GET /sinks` already returns the configured `type`.
+- Root README.md: the "One alert per outage" bullet under "What you get" names
+  PagerDuty among the sinks. No check kind, failure layer or alert state
+  changes.
