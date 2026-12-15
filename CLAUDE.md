@@ -151,6 +151,10 @@
 - `CONTEXT.md` holds the project's hard boundaries and `ROADMAP.md` the plan. The roadmap
   only pulls from GitHub: `/roadmap sync` links issues as they are filed and never pushes
   `roadmap/*` or `effort/*` labels (`gh` cannot reach this repo anyway).
+- markdownlint is not pinned here: CI's `markdownlint-cli2-action@v25` bundles
+  markdownlint-cli2 0.24.2, and an older global copy misses some MD013 failures. Lint
+  with CI's version: `mise exec -- bunx markdownlint-cli2@0.24.2 "docs/**/*.md"
+  "examples/**/*.md" "*.md"`.
 - Check a config snippet with `tail-watch check-config`. `check-config` and `--once`
   do not resolve `*_env` or `*_setec` secrets and do not contact a setec server,
   so check-config passes with them unset.
