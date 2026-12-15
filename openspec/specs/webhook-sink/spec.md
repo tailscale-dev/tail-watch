@@ -15,9 +15,7 @@ A sink with `type: webhook` SHALL require exactly one of `url_env`, `url_file` o
 `secret_setec` (HMAC key), `headers_env` (map of header name to environment variable
 name) and `headers_setec` (map of header name to setec secret name), `max_age`
 (default `1h`), `batch` (default `false`), `group_wait` (default `10s`) and
-`max_batch` (default `100`), plus the shared routing and queue keys. A header name
-SHALL NOT appear in both `headers_env` and `headers_setec`. Sink names
-SHALL be unique, match `[A-Za-z0-9._-]+`, and not be `incidents`, `intake` or `state`.
+`max_batch` (default `100`), plus the shared routing and queue keys.
 
 #### Scenario: Both URL sources
 
@@ -34,17 +32,31 @@ SHALL be unique, match `[A-Za-z0-9._-]+`, and not be `incidents`, `intake` or `s
 - **WHEN** a webhook sink sets `headers_setec: {Authorization: ops-auth}`
 - **THEN** each request carries `Authorization` with the value stored in setec
 
+#### Scenario: No signing secret
+
+- **WHEN** a webhook sink has none of `secret_env`, `secret_file` or `secret_setec`
+- **THEN** tail-watch starts, logs a warning that the sink is unsigned, and sends
+  requests without a `Tail-Watch-Signature` header
+
+### Requirement: Webhook header sources do not overlap
+
+A header name SHALL NOT appear in both `headers_env` and `headers_setec`.
+
 #### Scenario: Header in both maps
 
 - **WHEN** a webhook sink names `Authorization` in both `headers_env` and
   `headers_setec`
 - **THEN** config loading fails with an error naming the sink and header
 
-#### Scenario: No signing secret
+### Requirement: Sink names
 
-- **WHEN** a webhook sink has none of `secret_env`, `secret_file` or `secret_setec`
-- **THEN** tail-watch starts, logs a warning that the sink is unsigned, and sends
-  requests without a `Tail-Watch-Signature` header
+Sink names SHALL be unique, match `[A-Za-z0-9._-]+`, and not be `incidents`,
+`intake` or `state`.
+
+#### Scenario: Reserved or repeated sink name
+
+- **WHEN** a sink is named `state`, or two sinks share the name `ops`
+- **THEN** config loading fails with an error naming the sink
 
 ### Requirement: Webhook request format
 
@@ -97,9 +109,7 @@ errors and timeouts SHALL be retried with increasing delay, capped at 5
 minutes between attempts. On `429` with a `Retry-After` header (seconds or
 HTTP date), the next attempt SHALL wait at least that long, capped at 5
 minutes. Any other status, including `3xx` and other `4xx`, SHALL be a
-permanent failure: logged once, counted, and not retried. An event older than
-the sink's `max_age` at the time of an attempt SHALL be dropped and counted as
-expired instead of sent.
+permanent failure: logged once, counted, and not retried.
 
 #### Scenario: Server error then success
 
@@ -117,6 +127,11 @@ expired instead of sent.
 - **THEN** tail-watch does not retry, logs the failure once, and increments
   `tailwatch_notify_dropped_total{reason="permanent"}`
 
+### Requirement: Webhook event expiry
+
+An event older than the sink's `max_age` at the time of an attempt SHALL be
+dropped and counted as expired instead of sent.
+
 #### Scenario: Expired while retrying
 
 - **WHEN** a receiver keeps answering `503` past the event's `max_age`
@@ -128,13 +143,8 @@ With `batch: true`, the sink SHALL start a window on the first queued event
 and send when `group_wait` elapses or `max_batch` events are waiting,
 whichever comes first. The body SHALL be
 `{"version": 1, "batch_id": "bat_<id>", "events": [ ... ]}` where each element
-is exactly a single-event payload, in queue order. The request SHALL carry
-`Tail-Watch-Batch-Id` instead of `Tail-Watch-Event-Id`, and `Tail-Watch-Signature` SHALL cover
-the whole body. A retry SHALL resend identical body bytes and `batch_id` with a
-fresh signature. Events arriving during retries SHALL go into the next batch. A
-`target.down` and its `target.recovered` in the same window SHALL both be sent,
-in order. A permanent failure SHALL drop the whole batch and count every event
-in it.
+is exactly a single-event payload, in queue order. A `target.down` and its
+`target.recovered` in the same window SHALL both be sent, in order.
 
 #### Scenario: Large burst
 
@@ -143,13 +153,21 @@ in it.
 - **THEN** the receiver gets three batches of 100, 100 and 50 events, in
   order
 
+#### Scenario: Blip inside a window
+
+- **WHEN** `nyc-nas` goes down and recovers inside one window
+- **THEN** the batch holds both events, down before recovered
+
+### Requirement: Batch delivery and retries
+
+A batch request SHALL carry `Tail-Watch-Batch-Id` instead of
+`Tail-Watch-Event-Id`, and `Tail-Watch-Signature` SHALL cover the whole body. A
+retry SHALL resend identical body bytes and `batch_id` with a fresh signature.
+Events arriving during retries SHALL go into the next batch. A permanent failure
+SHALL drop the whole batch and count every event in it.
+
 #### Scenario: Batch retry
 
 - **WHEN** a batch POST receives `503` and is retried
 - **THEN** the retry has the same body bytes and `Tail-Watch-Batch-Id`, and a
   `Tail-Watch-Signature` with a newer `t`
-
-#### Scenario: Blip inside a window
-
-- **WHEN** `nyc-nas` goes down and recovers inside one window
-- **THEN** the batch holds both events, down before recovered

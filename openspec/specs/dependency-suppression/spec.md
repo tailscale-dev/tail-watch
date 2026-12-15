@@ -36,19 +36,13 @@ never be suppressed or held.
 
 ### Requirement: Suppression when the parent is down
 
-A dependency parent SHALL represent reachability: learned router parents have
-only `[tsping]`, and explicit parents have only `[icmp]` or `[tsping]`. A
-service target SHALL NOT be used as a suppression parent. A parent counts as
-down when it is `DOWN` or `SUPPRESSED`. When a parent goes
-down, every target that has it as a direct or transitive parent and is in
-`UNKNOWN` or `UP` SHALL move to `SUPPRESSED` at the same time. A dependent that
-is already `DOWN` SHALL stay `DOWN`. While a target has a down parent, any
-move that would take it to `DOWN` SHALL instead take it to `SUPPRESSED`.
-Moves into `SUPPRESSED` SHALL emit no transition. Releases to `UP` SHALL be
-silent unless a recovery is owed for a previously emitted `DOWN`, as below.
-A released target still failing SHALL emit `SUPPRESSED -> DOWN` unless its
-original incident remains open.
-Checks on suppressed targets SHALL keep running.
+When a parent goes down, every target that has it as a direct or transitive
+parent and is in `UNKNOWN` or `UP` SHALL move to `SUPPRESSED` at the same time.
+A parent counts as down when it is `DOWN` or `SUPPRESSED`. A dependent that is
+already `DOWN` SHALL stay `DOWN`. While a target has a down parent, any move
+that would take it to `DOWN` SHALL instead take it to `SUPPRESSED`. Moves into
+`SUPPRESSED` SHALL emit no transition. Checks on suppressed targets SHALL keep
+running.
 
 #### Scenario: Router dies
 
@@ -62,16 +56,55 @@ Checks on suppressed targets SHALL keep running.
 - **WHEN** `nyc-printer` is already `DOWN` and its parent then goes `DOWN`
 - **THEN** `nyc-printer` stays `DOWN` and is not listed as a dependent
 
+### Requirement: Suppression parents represent reachability
+
+A dependency parent SHALL represent reachability: learned router parents have
+only `[tsping]`, and explicit parents have only `[icmp]` or `[tsping]`. A
+service target SHALL NOT be used as a suppression parent.
+
+#### Scenario: Router management service fails
+
+- **WHEN** a router's separate HTTP service target goes DOWN but its `[tsping]`
+  reachability target stays UP
+- **THEN** its LAN devices remain independently alertable
+
+### Requirement: Transitions out of suppression
+
+Releases to `UP` SHALL be silent unless a recovery is owed for a previously
+emitted `DOWN`, as described under "Damped recovery across suppression". A
+released target still failing SHALL emit `SUPPRESSED -> DOWN` unless its
+original incident remains open.
+
+#### Scenario: Silent release
+
+- **WHEN** a suppressed target with no outstanding emitted `DOWN` is released
+  and each of its checks succeeds
+- **THEN** it becomes `UP` and no transition is emitted
+
 ### Requirement: Grace hold for parent-caused failures
 
 When a target with a known parent reaches `fail_threshold` with a
 tripping failure in layer `control` or `tunnel`, and the parent is not yet
 down, the target SHALL NOT go `DOWN` immediately. It SHALL wait up to its
-parent's `interval × fail_threshold + timeout`. If the parent goes down within
-that time, the target SHALL become `SUPPRESSED` and be listed on the parent's
-transition. Otherwise the target SHALL go `DOWN` when the wait ends, provided
-its tripping check is still failing. Failures in layer `unrouted`, `lan` or
-`service` SHALL NOT be held.
+parent's `interval × fail_threshold + timeout`. Failures in layer `unrouted`,
+`lan` or `service` SHALL NOT be held.
+
+#### Scenario: LAN failure is not held
+
+- **WHEN** a target reaches `fail_threshold` with layer `lan`
+- **THEN** it goes `DOWN` immediately
+
+#### Scenario: Unrouted failure is not held
+
+- **WHEN** a target reaches `fail_threshold` with layer `unrouted`
+- **THEN** it goes `DOWN` immediately, because no node handles its address
+
+### Requirement: End of a grace hold
+
+If the parent goes down within the grace hold, the held target SHALL become
+`SUPPRESSED` and be listed on the parent's transition. Otherwise the target
+SHALL go `DOWN` when the wait ends, provided its tripping check is still
+failing.
 
 #### Scenario: Device check trips before the router's
 
@@ -88,39 +121,14 @@ its tripping check is still failing. Failures in layer `unrouted`, `lan` or
 - **THEN** the target goes `DOWN` and emits a transition with the original
   layer
 
-#### Scenario: LAN failure is not held
-
-- **WHEN** a target reaches `fail_threshold` with layer `lan`
-- **THEN** it goes `DOWN` immediately
-
-#### Scenario: Unrouted failure is not held
-
-- **WHEN** a target reaches `fail_threshold` with layer `unrouted`
-- **THEN** it goes `DOWN` immediately, because no node handles its address
-
 ### Requirement: Release when the parent recovers
 
 When a parent stops being down, is removed, or a dependency update leaves a
 suppressed target with no down ancestor, the collector SHALL enqueue all checks
-of each newly released target within one second, without waiting for the schedule.
-Execution SHALL use a FIFO queue with at most eight in-flight rechecks, each
-bounded by its target timeout; starting every check within one second is not
-required. The collector SHALL release only targets with no remaining down
-ancestor, and SHALL reset their counters first. A released dependent SHALL move to `UP`
-without a transition once every one of its checks has one success, except for
-an outstanding recovery described below. It SHALL move to `DOWN` when any check
-reaches `fail_threshold` consecutive failures counted from the release, emitting
-`SUPPRESSED -> DOWN` unless the original incident remains open. The
-parent's recovery transition SHALL list the dependents that were `SUPPRESSED`
-when it recovered.
-
-If flap damping left an emitted `DOWN` unresolved before suppression, release
-SHALL retain that incident's trip details and `DownSince`. Returning to `UP`
-SHALL emit its `DOWN -> UP` recovery once flap damping permits emission; if
-the mark is still set, the target SHALL first remain `UP` for `flap_window`.
-Continued failures SHALL retain the original incident without another `DOWN`
-transition. A recovery lost to FIFO overflow SHALL remain available through
-the dirty snapshot until acknowledged.
+of each newly released target within one second, without waiting for the
+schedule. The collector SHALL release only targets with no remaining down
+ancestor, and SHALL reset their counters first. The parent's recovery
+transition SHALL list the dependents that were `SUPPRESSED` when it recovered.
 
 #### Scenario: Router comes back
 
@@ -129,13 +137,6 @@ the dirty snapshot until acknowledged.
   `DOWN -> UP` transition lists all 14 names, and each dependent that passes
   becomes `UP` silently
 
-#### Scenario: Device still dead after router recovery
-
-- **WHEN** after the router recovers, `nyc-nas`'s `tcp:445` fails on the
-  immediate re-check and on the next two scheduled runs, with
-  `fail_threshold: 3`
-- **THEN** a `SUPPRESSED -> DOWN` transition is emitted for `nyc-nas`
-
 #### Scenario: Failover releases an independently failed child
 
 - **WHEN** learning moves suppressed `nyc-nas` from down router A to up router B,
@@ -143,11 +144,42 @@ the dirty snapshot until acknowledged.
 - **THEN** it is released immediately and emits `SUPPRESSED -> DOWN` after
   `fail_threshold` new failures, even if A never recovers
 
-#### Scenario: Router management service fails
+### Requirement: Release recheck queue
 
-- **WHEN** a router's separate HTTP service target goes DOWN but its `[tsping]`
-  reachability target stays UP
-- **THEN** its LAN devices remain independently alertable
+Release rechecks SHALL execute from a FIFO queue with at most eight in-flight
+rechecks, each bounded by its target timeout; starting every check within one
+second is not required.
+
+#### Scenario: Many dependents released at once
+
+- **WHEN** a recovered router releases dependents with more than eight checks
+- **THEN** rechecks leave the queue in FIFO order, at most eight run at a time, and
+  each is bounded by its target's timeout
+
+### Requirement: Released dependent outcome
+
+A released dependent SHALL move to `UP` without a transition once every one of
+its checks has one success, except for an outstanding recovery described under "Damped recovery across
+suppression".
+It SHALL move to `DOWN` when any check reaches `fail_threshold` consecutive
+failures counted from the release, emitting `SUPPRESSED -> DOWN` unless the
+original incident remains open.
+
+#### Scenario: Device still dead after router recovery
+
+- **WHEN** after the router recovers, `nyc-nas`'s `tcp:445` fails on the
+  immediate re-check and on the next two scheduled runs, with
+  `fail_threshold: 3`
+- **THEN** a `SUPPRESSED -> DOWN` transition is emitted for `nyc-nas`
+
+### Requirement: Damped recovery across suppression
+
+If flap damping left an emitted `DOWN` unresolved before suppression, release
+SHALL retain that incident's trip details and `DownSince`. Returning to `UP`
+SHALL emit its `DOWN -> UP` recovery once flap damping permits emission; if
+the mark is still set, the target SHALL first remain `UP` for `flap_window`.
+A recovery lost to FIFO overflow SHALL remain available through the dirty
+snapshot until acknowledged.
 
 #### Scenario: Release preserves a damped recovery
 
@@ -156,6 +188,12 @@ the dirty snapshot until acknowledged.
 - **THEN** exactly one `DOWN -> UP` recovery retains the original trip and
   `DownSince`, after a full stable window if still flapping or immediately if
   the flap mark already cleared while suppressed
+
+### Requirement: Continued failure keeps the damped incident
+
+When flap damping left an emitted `DOWN` unresolved before suppression,
+continued failures after release SHALL retain the original incident without
+another `DOWN` transition.
 
 #### Scenario: Continued failure preserves the original incident
 

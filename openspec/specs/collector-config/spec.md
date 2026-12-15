@@ -32,16 +32,7 @@ default `127.0.0.1:9109`), `state_dir` (optional directory path), `ui` (boolean,
 default `false`), `local_only` (boolean, default `false`) and `setec` (a
 mapping with `server` and `poll_interval`, defined by `setec-secrets`). The `--listen` flag SHALL
 override `collector.listen`. The `--ui` flag SHALL override `collector.ui`, and
-`--ui=false` SHALL turn it off. When the UI is on and `collector.state_dir` is unset,
-tail-watch SHALL exit non-zero before contacting tailscaled, with an error saying the UI
-needs `collector.state_dir` to store monitors. With `--once`, the UI setting SHALL be
-ignored and only YAML targets run.
-
-When `collector.local_only` is `true`, a target that sets no `network` SHALL default to
-`local` instead of `tailnet`, and validation SHALL reject, with every problem listed and
-each naming its field: a target with `network: tailnet` (`defaults` has no `network` key), any `tsping` or `key-expiry`
-check, the UI being on from `collector.ui` or the `--ui` flag, and `collector.setec` or any
-`*_setec` key. `tail-watch check-config` SHALL apply the same rules.
+`--ui=false` SHALL turn it off.
 
 #### Scenario: Default listen address
 
@@ -63,15 +54,33 @@ check, the UI being on from `collector.ui` or the `--ui` flag, and `collector.se
 - **WHEN** the config sets `collector.setec.server: https://setec.example.ts.net`
 - **THEN** the config loads and `poll_interval` is `5m`
 
+### Requirement: UI requires a state directory
+
+When the UI is on and `collector.state_dir` is unset, tail-watch SHALL exit non-zero
+before contacting tailscaled, with an error saying the UI needs `collector.state_dir`
+to store monitors.
+
 #### Scenario: UI without a state directory
 
 - **WHEN** the UI is on and `collector.state_dir` is unset
 - **THEN** tail-watch exits non-zero with an error naming `collector.state_dir`
 
+### Requirement: One-shot mode ignores the UI setting
+
+With `--once`, the UI setting SHALL be ignored and only YAML targets run.
+
 #### Scenario: One-shot mode ignores the UI
 
 - **WHEN** tail-watch runs with `--once --ui`
 - **THEN** it runs each YAML target's checks once and starts no HTTP server
+
+### Requirement: Local-only collector
+
+When `collector.local_only` is `true`, a target that sets no `network` SHALL default to
+`local` instead of `tailnet`, and validation SHALL reject, with every problem listed and
+each naming its field: a target with `network: tailnet` (`defaults` has no `network` key), any `tsping` or `key-expiry`
+check, the UI being on from `collector.ui` or the `--ui` flag, and `collector.setec` or any
+`*_setec` key. `tail-watch check-config` SHALL apply the same rules.
 
 #### Scenario: Local-only defaults targets to local
 
@@ -126,9 +135,7 @@ Each entry in `targets` SHALL have a `name` and an `addr` and a non-empty
 `interval`, `timeout`, `fail_threshold`, `recover_threshold`, `flap_limit`,
 `flap_window` and `network` (`tailnet` by default, or `local`). Per-target values SHALL override `defaults`. `addr` SHALL be an
 IP address or a DNS name (including a MagicDNS short name). `severity` SHALL be
-`page` or `warn` and default to `page`. `route` SHALL name a route defined in the
-`routes` section, and a target SHALL NOT set both `route` and `severity`; a routed
-target's severity is the route's.
+`page` or `warn` and, without a `route`, default to `page`.
 
 #### Scenario: Per-target override
 
@@ -140,6 +147,11 @@ target's severity is the route's.
 
 - **WHEN** a target omits `addr`
 - **THEN** loading fails with an error naming that target
+
+### Requirement: Target route
+
+A target's `route` SHALL name a route defined in the `routes` section, and a target
+SHALL NOT set both `route` and `severity`; a routed target's severity is the route's.
 
 #### Scenario: Routed target
 
@@ -153,16 +165,8 @@ Each entry in a target's `checks` list SHALL be one of: `icmp`; `tcp:<port>`;
 `tls:<port>` optionally followed by `|<window>` and then `|<severity>`; `http:<url>`
 optionally followed by `|<text>` where `<text>` must appear in the response body;
 `tsping`; or `key-expiry` optionally followed by `:<window>` and then `|<severity>`.
-`<port>` SHALL be an integer from 1 to 65535. `<window>` SHALL be a whole
-number from 1 followed by `d` (days) or `h` (hours), at most 3650 days. `<severity>`
-SHALL be `warn` or `page`. The config loader SHALL reject any other form, including a
-`tls:` value that is not `tls:<port>` or a `key-expiry:` value with no valid window. It
-SHALL reject `key-expiry` on a target whose `addr` is a literal non-Tailscale IP
-address. It
-SHALL reject a target whose checks repeat a probe: the same check string twice, two
-`tls:` checks with the same port and the same window, or two `key-expiry` checks with
-the same window, counting a missing window as 7 days, whatever their severities. The
-error SHALL name the later check and, when the strings differ, the earlier one.
+The config loader SHALL reject any other form, including a `tls:` value that is not
+`tls:<port>` or a `key-expiry:` value with no valid window.
 
 #### Scenario: HTTP check with body match
 
@@ -170,24 +174,30 @@ error SHALL name the later check and, when the strings differ, the earlier one.
 - **THEN** the check requests `https://10.20.0.50:5001/` and requires the body to
   contain `DSM`
 
-#### Scenario: Invalid TCP port
-
-- **WHEN** a target lists `tcp:70000`
-- **THEN** loading fails with an error naming the target and the check
-
 #### Scenario: TLS port check
 
 - **WHEN** a target lists `tls:443`
 - **THEN** the target loads and the check string is `tls:443`
 
-#### Scenario: Invalid TLS port
-
-- **WHEN** a target lists `tls:70000`
-- **THEN** loading fails with an error naming the target and the check
-
 #### Scenario: Phase 2 check type
 
 - **WHEN** a target lists `tls:10.20.0.50:443`
+- **THEN** loading fails with an error naming the target and the check
+
+### Requirement: Check port, window and severity
+
+A check's `<port>` SHALL be an integer from 1 to 65535. Its `<window>` SHALL be a whole
+number from 1 followed by `d` (days) or `h` (hours), at most 3650 days. Its
+`<severity>` SHALL be `warn` or `page`.
+
+#### Scenario: Invalid TCP port
+
+- **WHEN** a target lists `tcp:70000`
+- **THEN** loading fails with an error naming the target and the check
+
+#### Scenario: Invalid TLS port
+
+- **WHEN** a target lists `tls:70000`
 - **THEN** loading fails with an error naming the target and the check
 
 #### Scenario: TLS check with a window and a severity
@@ -201,18 +211,6 @@ error SHALL name the later check and, when the strings differ, the earlier one.
 - **WHEN** a target lists `tls:443|2w`, `tls:443|0d` or `tls:443|3651d`
 - **THEN** loading fails with an error naming the target, the check, and an invalid
   TLS window
-
-#### Scenario: Equivalent TLS checks are duplicates
-
-- **WHEN** a target lists `tls:443` and `tls:443|7d`, or `tls:443|14d|warn` and
-  `tls:443|336h`, or `tls:443|3d|warn` and `tls:443|3d|page`
-- **THEN** loading fails with a duplicate-check error at the second check that names
-  the first
-
-#### Scenario: Distinct tiers are allowed
-
-- **WHEN** a target lists `tls:443|14d|warn`, `tls:443|3d|page` and `tls:8443`
-- **THEN** the config loads
 
 #### Scenario: Invalid TLS severity
 
@@ -232,6 +230,31 @@ error SHALL name the later check and, when the strings differ, the earlier one.
   `key-expiry:3651d`, or `key-expiry:14d|info`
 - **THEN** loading fails with an error naming the target and the check
 
+### Requirement: Key-expiry target address
+
+The config loader SHALL reject `key-expiry` on a target whose `addr` is a literal
+non-Tailscale IP address.
+
+#### Scenario: Key-expiry rejects literal non-Tailscale IP
+
+- **WHEN** a target sets `addr: 10.20.0.50` and lists `key-expiry`
+- **THEN** loading fails with an error naming the target, check, and non-Tailscale IP
+
+### Requirement: Duplicate checks
+
+The config loader SHALL reject a target whose checks repeat a probe: the same check
+string twice, two `tls:` checks with the same port and the same window, or two
+`key-expiry` checks with the same window, counting a missing window as 7 days, whatever
+their severities. The error SHALL name the later check and, when the strings differ, the
+earlier one.
+
+#### Scenario: Equivalent TLS checks are duplicates
+
+- **WHEN** a target lists `tls:443` and `tls:443|7d`, or `tls:443|14d|warn` and
+  `tls:443|336h`, or `tls:443|3d|warn` and `tls:443|3d|page`
+- **THEN** loading fails with a duplicate-check error at the second check that names
+  the first
+
 #### Scenario: Equivalent key-expiry checks are duplicates
 
 - **WHEN** a target lists `key-expiry` and `key-expiry:7d`, or `key-expiry:14d|warn` and
@@ -239,23 +262,19 @@ error SHALL name the later check and, when the strings differ, the earlier one.
 - **THEN** loading fails with a duplicate-check error at the second check that names
   the first
 
-#### Scenario: Key-expiry rejects literal non-Tailscale IP
+#### Scenario: Distinct tiers are allowed
 
-- **WHEN** a target sets `addr: 10.20.0.50` and lists `key-expiry`
-- **THEN** loading fails with an error naming the target, check, and non-Tailscale IP
+- **WHEN** a target lists `tls:443|14d|warn`, `tls:443|3d|page` and `tls:8443`
+- **THEN** the config loads
 
 ### Requirement: Config validation
 
 The config loader SHALL reject unknown keys, duplicate target names, target
 names outside `[A-Za-z0-9._-]`, non-positive intervals, a timeout greater than
-or equal to the target's interval, thresholds below 1, a `parent` that does not
-name another defined target, a parent target whose checks are not exactly one
-`icmp` or one `tsping`, and `parent` chains that form a cycle. A parent used
-for a learned tailnet routing dependency MUST have exactly one `tsping` check;
-a separate target SHALL represent service health on the same node. It SHALL
-report every problem found in one error, each prefixed with its location (for
-example `targets[2].checks[1]`), and SHALL NOT start any check when validation
-fails.
+or equal to the target's interval, thresholds below 1, and the invalid parents
+listed under "Parent validation". It SHALL report every problem found in one
+error, each prefixed with its location (for example `targets[2].checks[1]`), and
+SHALL NOT start any check when validation fails.
 
 #### Scenario: Several errors at once
 
@@ -264,15 +283,23 @@ fails.
 - **THEN** tail-watch exits non-zero and the error lists both problems with their
   locations
 
-#### Scenario: Parent cycle
-
-- **WHEN** target `a` has `parent: b` and target `b` has `parent: a`
-- **THEN** loading fails with an error naming the cycle
-
 #### Scenario: Timeout not below interval
 
 - **WHEN** a target has `interval: 5s` and `timeout: 5s`
 - **THEN** loading fails with an error naming that target
+
+### Requirement: Parent validation
+
+The config loader SHALL reject a `parent` that does not name another defined target,
+a parent target whose checks are not exactly one `icmp` or one `tsping`, and `parent`
+chains that form a cycle. A parent used for a learned tailnet routing dependency MUST
+have exactly one `tsping` check; a separate target SHALL represent service health on
+the same node.
+
+#### Scenario: Parent cycle
+
+- **WHEN** target `a` has `parent: b` and target `b` has `parent: a`
+- **THEN** loading fails with an error naming the cycle
 
 ### Requirement: Config check command
 
@@ -301,9 +328,8 @@ The `collector` section SHALL accept `authorization`, a mapping with `capability
 string, required when the mapping is present) and `service` (optional, a string starting
 with `svc:`). Validation SHALL reject, listing every problem and naming each field: a
 `capability` that is empty, that has no `/cap/` segment, or that is in the
-`tailscale.com` domain; a `service` that does not start with `svc:`; authorization
-with the UI off from `collector.ui` and the `--ui` flag; and authorization with
-`collector.local_only` true. `tail-watch check-config` SHALL apply the same rules.
+`tailscale.com` domain; and a `service` that does not start with `svc:`.
+`tail-watch check-config` SHALL apply the same rules.
 
 #### Scenario: Valid section
 
@@ -316,6 +342,17 @@ with the UI off from `collector.ui` and the `--ui` flag; and authorization with
 - **WHEN** `collector.authorization.capability: tailscale.com/cap/tail-watch` is set
 - **THEN** validation fails with an error naming `collector.authorization.capability`
 
+#### Scenario: Bad service name
+
+- **WHEN** `collector.authorization.service: tail-watch` is set
+- **THEN** validation fails with an error naming `collector.authorization.service`
+
+### Requirement: Authorization needs the UI
+
+Validation SHALL reject, listing every problem and naming each field, authorization
+with the UI off from `collector.ui` and the `--ui` flag, and authorization with
+`collector.local_only` true. `tail-watch check-config` SHALL apply the same rules.
+
 #### Scenario: Authorization without the UI
 
 - **WHEN** `collector.authorization` is set and the UI is off
@@ -325,8 +362,3 @@ with the UI off from `collector.ui` and the `--ui` flag; and authorization with
 
 - **WHEN** `collector.local_only: true` and `collector.authorization` is set
 - **THEN** validation fails with an error naming `collector.authorization`
-
-#### Scenario: Bad service name
-
-- **WHEN** `collector.authorization.service: tail-watch` is set
-- **THEN** validation fails with an error naming `collector.authorization.service`

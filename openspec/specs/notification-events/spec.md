@@ -10,35 +10,32 @@ which events it receives.
 
 ### Requirement: Event types
 
-tail-watch SHALL emit exactly these event types in phase 1:
+tail-watch SHALL emit exactly these event types in phase 1: `target.down`,
+`target.recovered`, `target.flapping`, `collector.started` and `test`.
 
-- `target.down` on `UP -> DOWN`, on `UNKNOWN -> DOWN` (a target already
-  failing at startup with no open incident), or on `SUPPRESSED -> DOWN` when a
-  dependent is still failing after its parent recovers. An incident
-  escalation also emits a `target.down` (see Incident escalation).
+#### Scenario: Only the listed types
+
+- **WHEN** the collector runs through any sequence of target transitions, a start and
+  a `notify-test`
+- **THEN** every event it emits has one of those five types
+
+### Requirement: Target event triggers
+
+The target events SHALL be emitted as follows, and also as described under
+"Escalation events":
+
+- `target.down` on `UP -> DOWN`, on `UNKNOWN -> DOWN` with no open incident (such as
+  a target already failing at startup), or on `SUPPRESSED -> DOWN` when a dependent is
+  still failing after its parent recovers.
 - `target.recovered` when a target with an open incident reaches `UP`,
-  whatever state it came from, and when an escalation closes an incident.
+  whatever state it came from.
 - `target.flapping` when a target crosses `flap_limit`.
-- `collector.started` once, when every configured target/check has produced
-  at least one result.
-- `test`, sent only by `tail-watch notify-test`.
-
-The type `target.degraded` SHALL be reserved in the payload contract and SHALL
-NOT be emitted in phase 1. Transitions into `SUPPRESSED` and `UNKNOWN -> UP`
-SHALL NOT emit events.
 
 #### Scenario: Down then recovered
 
 - **WHEN** target `nyc-nas` goes `UP -> DOWN` and later `DOWN -> UP`
 - **THEN** tail-watch emits one `target.down` and then one `target.recovered` for
   `nyc-nas`
-
-#### Scenario: Suppressed dependent
-
-- **WHEN** `nyc-router` goes DOWN and its dependent `nyc-nas` moves to
-  `SUPPRESSED`
-- **THEN** no event is emitted for `nyc-nas`, and the `target.down` for
-  `nyc-router` lists `nyc-nas` in `dependents`
 
 #### Scenario: Paged target's parent later fails
 
@@ -50,13 +47,50 @@ SHALL NOT emit events.
 
 - **WHEN** the collector starts, `nyc-nas` has no open incident, and its checks
   fail `fail_threshold` times
-- **THEN** tail-watch emits one `target.down` for `nyc-nas`
+- **THEN** tail-watch emits one `target.down` for `nyc-nas` on
+  `UNKNOWN -> DOWN`, as for any target already failing at startup with no open
+  incident
+
+### Requirement: Escalation events
+
+An incident escalation SHALL also emit a `target.down` (see Incident escalation), and
+a `target.recovered` SHALL also be emitted when an escalation closes an incident.
+
+#### Scenario: Escalation emits a recovery and a down
+
+- **WHEN** `web` has an open `warn` incident and escalates to `page`
+- **THEN** tail-watch emits a `target.recovered` with `"reason": "escalated"` that
+  closes the warn incident, then a `target.down` with `"severity": "page"`
+
+### Requirement: Collector and test events
+
+`collector.started` SHALL be emitted once, when every configured target/check
+has produced at least one result. `test` SHALL be sent only by
+`tail-watch notify-test`.
 
 #### Scenario: Silent startup
 
 - **WHEN** the collector starts and every target goes `UNKNOWN -> UP`
 - **THEN** no `target.recovered` events are emitted and one
   `collector.started` event is emitted after the first full round
+
+### Requirement: Events that are not emitted
+
+The type `target.degraded` SHALL be reserved in the payload contract and SHALL
+NOT be emitted in phase 1. Transitions into `SUPPRESSED` and `UNKNOWN -> UP`
+SHALL NOT emit events.
+
+#### Scenario: Suppressed dependent
+
+- **WHEN** `nyc-router` goes DOWN and its dependent `nyc-nas` moves to
+  `SUPPRESSED`
+- **THEN** no event is emitted for `nyc-nas`, and the `target.down` for
+  `nyc-router` lists `nyc-nas` in `dependents`
+
+#### Scenario: No degraded events
+
+- **WHEN** a phase 1 collector runs through any sequence of transitions
+- **THEN** no event it emits has type `target.degraded`
 
 ### Requirement: Event severity
 
@@ -65,9 +99,6 @@ SHALL use the severity its tripping check sets for the failure that tripped it (
 `tls:` or `key-expiry:` check with `|<severity>` whose leaf or node key is unexpired
 and inside the window), else the severity of the target's `route` when it names one,
 and otherwise the target's configured `severity` (default `page`).
-`target.recovered` SHALL use the severity of the `target.down` it resolves.
-`target.flapping` SHALL be `warn`. `collector.started` and `test` SHALL be
-`info`.
 
 #### Scenario: Warn-only target
 
@@ -102,21 +133,44 @@ and otherwise the target's configured `severity` (default `page`).
   `"check": "key-expiry:14d|warn"`, and later escalates with `"reason": "escalated"`
   to a `target.down` with `"severity": "page"` and `"check": "key-expiry:3d|page"`
 
+### Requirement: Severity of other events
+
+`target.recovered` SHALL use the severity of the `target.down` it resolves.
+`target.flapping` SHALL be `warn`. `collector.started` and `test` SHALL be
+`info`.
+
+#### Scenario: Recovery keeps the down's severity
+
+- **WHEN** target `nyc-printer` emits a `target.down` with `"severity": "warn"` and
+  later recovers with no escalation in between
+- **THEN** its `target.recovered` event has `"severity": "warn"`
+
+#### Scenario: Flapping and startup severities
+
+- **WHEN** a `target.flapping` event and a `collector.started` event are emitted
+- **THEN** the first has `"severity": "warn"` and the second `"severity": "info"`
+
 ### Requirement: Payload contract
 
 Every event SHALL be serialized as one JSON object with `version` (integer,
 `1`), `id`, `type`, `severity`, `time` (RFC 3339 UTC) and `collector`
-(`name`, `tailscale_ip`). Target events SHALL add `target` (`name`, `addr`,
-`site`, `parent`, and `implicit: true` only for implicit targets), `check`,
-`layer`, `error`, `since`, `failures`, `path`
-(`kind`, `endpoint`, `derp_region`, `latency_ms`, each present only when
-known), and `dependents` (always an array on `target.down` and
-`target.recovered`). `target.recovered` SHALL add `duration_seconds` (from the
-outage's `since` to recovery) and `down_event_id`, and MAY repeat the down's
-`check`, `error`, `since`, `failures` and `path`. Fields that do not apply SHALL be omitted, not sent as null.
-`layer` SHALL be one of `unrouted`, `control`, `tunnel`, `lan` or `service`
-on `target.down` and `target.flapping`, and SHALL be omitted on all other
-events. Payload changes within `version: 1` SHALL only add fields.
+(`name`, `tailscale_ip`). Fields that do not apply SHALL be omitted, not sent
+as null. Payload changes within `version: 1` SHALL only add fields.
+
+#### Scenario: Collector start payload
+
+- **WHEN** a `collector.started` event is emitted
+- **THEN** the payload has `version`, `id`, `type`, `severity`, `time` and
+  `collector`, and no target fields and no field set to null
+
+### Requirement: Target event fields
+
+Target events SHALL add, where they apply (see "Payload contract", "Recovered
+event fields" and "Payload layer values"), `target` (`name`, `addr`, `site`,
+`parent`, and `implicit: true` only for implicit targets), `check`, `layer`,
+`error`, `since`, `failures`, `path` (`kind`, `endpoint`, `derp_region`,
+`latency_ms`, each present only when known), and `dependents` (always an array on
+`target.down` and `target.recovered`).
 
 #### Scenario: Down payload
 
@@ -126,6 +180,19 @@ events. Payload changes within `version: 1` SHALL only add fields.
   `"layer": "service"`, `"path": {"kind": "direct", ...}`, `"failures": 3` and
   `"dependents": []`
 
+#### Scenario: Implicit router
+
+- **WHEN** the learned router `nyc-router`, which is not in the config, goes
+  DOWN
+- **THEN** the payload's `target` object has `"name": "nyc-router"` and
+  `"implicit": true`
+
+### Requirement: Recovered event fields
+
+`target.recovered` SHALL add `duration_seconds` (from the outage's `since` to
+recovery) and `down_event_id`, and MAY repeat the down's `check`, `error`,
+`since`, `failures` and `path`.
+
 #### Scenario: Recovered references its down
 
 - **WHEN** `nyc-nas` recovers 12 minutes after a down event with id
@@ -134,17 +201,16 @@ events. Payload changes within `version: 1` SHALL only add fields.
   `"down_event_id": "evt_01JAB3K9T6M4X2Q8R7N5W0YZCD"` and
   `"duration_seconds": 720`
 
+### Requirement: Payload layer values
+
+`layer` SHALL be one of `unrouted`, `control`, `tunnel`, `lan` or `service`
+on `target.down` and `target.flapping`, and SHALL be omitted on all other
+events.
+
 #### Scenario: Unrouted address
 
 - **WHEN** a target goes DOWN because no peer handles its address
 - **THEN** the payload has `"layer": "unrouted"`
-
-#### Scenario: Implicit router
-
-- **WHEN** the learned router `nyc-router`, which is not in the config, goes
-  DOWN
-- **THEN** the payload's `target` object has `"name": "nyc-router"` and
-  `"implicit": true`
 
 #### Scenario: No layer on recovery
 
@@ -182,16 +248,13 @@ has no IPv4), as reported by tailscaled at startup.
 
 ### Requirement: Sink routing filters
 
-Each sink SHALL accept `events` (list of event types; default all),
-`min_severity` (`info`, `warn` or `page`, ordered `info < warn < page`; default
-`info`), and `match` with optional `sites`, `targets` (shell-style globs) and
-`tags`. An event SHALL reach a sink only when the sink is a candidate for it (see
-`notification-routes`: the route's sinks for a routed target, every sink otherwise),
-its type is listed, its severity is at least `min_severity`, and it satisfies every
-`match` key given (any listed value may match). `tags` SHALL match the tags of the
-Tailscale node the target resolves to; a target with no node tags never matches a
-`tags` filter. Events without a target (`collector.started`) SHALL ignore `match` and
-routes. `test` events SHALL bypass all filters and routes.
+Each sink SHALL accept `events` (default all), `min_severity` (ordered
+`info < warn < page`; default `info`), and `match` with optional `sites`, `targets`
+(shell-style globs) and `tags`. Unless exempt (see "Events exempt from filters" and
+"Recoveries follow their pages"), an event SHALL reach a sink only when the sink is a
+candidate (see `notification-routes`), its type is listed, its severity is at
+least `min_severity`, and it satisfies every `match` key given (any listed value
+matches).
 
 #### Scenario: Severity floor
 
@@ -213,12 +276,36 @@ routes. `test` events SHALL bypass all filters and routes.
 #### Scenario: Sink outside the route
 
 - **WHEN** a sink accepts every event but is not in the route of target `pg-primary`
-- **THEN** that sink does not receive `pg-primary`'s `target.down`
+- **THEN** that sink does not receive `pg-primary`'s `target.down`, because
+  only the route's sinks are candidates for a routed target, and every sink is
+  a candidate otherwise
+
+### Requirement: Tag match
+
+A sink's `match.tags` SHALL match the tags of the Tailscale node the target resolves to; a
+target with no node tags never matches a `tags` filter.
+
+#### Scenario: Untagged node
+
+- **WHEN** a sink has `match: {tags: [tag:prod]}` and a target whose node has no
+  tags goes DOWN
+- **THEN** that sink does not receive the event
+
+### Requirement: Events exempt from filters
+
+Events without a target (`collector.started`) SHALL ignore `match` and routes.
+`test` events SHALL bypass all filters and routes.
 
 #### Scenario: Collector start ignores routes
 
 - **WHEN** routes are defined and the collector emits `collector.started`
 - **THEN** every sink whose `events` and `min_severity` accept it receives it
+
+#### Scenario: Test bypasses filters
+
+- **WHEN** `tail-watch notify-test` runs without `--sink` and sends a `test` event,
+  and a sink has `min_severity: page` and `match: {sites: [nyc]}`
+- **THEN** that sink receives the `test` event
 
 ### Requirement: Recoveries follow their pages
 
@@ -227,9 +314,7 @@ matching down, subject to the per-sink delivery-state rules in
 `notification-delivery`. It SHALL NOT go to sinks filtered out of the down or
 whose down was dropped before any attempt. If an attempted down's acknowledgment
 is uncertain, recovery SHALL still be eligible; receivers MUST tolerate resolves
-for unknown down IDs. Pending downs SHALL retain recovery intents until delivery
-or dropping determines eligibility, except that an unattempted down and its
-recovery may share one ordered batch/group with atomic attempt state.
+for unknown down IDs.
 
 #### Scenario: Filter would drop the recovery
 
@@ -240,6 +325,18 @@ recovery may share one ordered batch/group with atomic attempt state.
 
 - **WHEN** a sink filtered out the down because of `match.sites`
 - **THEN** it receives no matching recovery
+
+### Requirement: Pending downs hold their recoveries
+
+Pending downs SHALL retain recovery intents until delivery or dropping
+determines eligibility, except that an unattempted down and its recovery may
+share one ordered batch/group with atomic attempt state.
+
+#### Scenario: Recovery behind a pending down
+
+- **WHEN** `nyc-nas` recovers while its down is still pending for a sink
+- **THEN** the recovery intent is retained for that sink until the down is
+  delivered or dropped
 
 ### Requirement: Incident escalation
 
