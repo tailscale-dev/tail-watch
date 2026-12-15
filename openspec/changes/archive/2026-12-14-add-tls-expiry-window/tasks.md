@@ -43,6 +43,7 @@
 - [x] 7.1 `docs/reference/checks.md`, `docs/reference/payload.md`
 - [x] 7.2 `docs/how-to/tls-expiry-tiers.md`, linked from `docs/README.md`
 - [x] 7.3 `CHANGELOG.md`
+- [x] 7.4 Root `README.md` "What you get": the `tls` checks bullet and the escalation on the "One alert per outage" bullet
 
 ## 8. Verification
 

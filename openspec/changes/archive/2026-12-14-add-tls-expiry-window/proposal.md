@@ -94,4 +94,8 @@ Delivers the ROADMAP.md Near-Term item "Per-check TLS expiry window (for example
   with `reason: escalated` and a new one opened. The PagerDuty and incident.io sinks in
   `add-pagerduty-sink` and `add-incidentio-sink` dedup on `<target>/<check>`, so each
   tier is its own alert there and each one resolves.
+- **Root README.md:** two "What you get" bullets change. The checks bullet says a `tls`
+  check has its own window and severity, and the "One alert per outage" bullet says an
+  open warning escalates to a page. No check kind, sink type, failure layer or alert
+  state is added.
 - **Dependencies:** none.
