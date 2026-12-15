@@ -13,6 +13,11 @@ func (a *alerter) UpdateParents(parents map[string]string) error {
 		return errCycle(path)
 	}
 	a.mu.Lock()
+	for name, ts := range a.targets {
+		if a.parents[name] != next[name] {
+			ts.restartEscalationWindows()
+		}
+	}
 	a.parents = next
 	_, released := a.syncTopology()
 	a.finishFalls()
@@ -125,6 +130,10 @@ func (a *alerter) syncPass(suppressed, released *[]string) bool {
 				a.forceSuppress(ts)
 				*suppressed = append(*suppressed, name)
 				progress = true
+			} else {
+				// A DOWN target stays DOWN under an ancestor outage, but its
+				// reachability failures so far belong to that outage.
+				ts.restartEscalationWindows()
 			}
 			continue
 		}

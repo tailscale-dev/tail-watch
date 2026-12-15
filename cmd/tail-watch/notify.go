@@ -268,6 +268,8 @@ func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 		return true
 	case mapRecovered:
 		return n.closeLocked(inc, tr.At, tr.Dependents, "")
+	case mapEscalate:
+		return n.escalateLocked(inc, tr)
 	case mapFlapping:
 		id, ok := n.newIDLocked(prefixEvent)
 		if !ok {
@@ -279,6 +281,34 @@ func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 		return false
 	}
 	return false
+}
+
+// escalateLocked replaces inc with a new incident when tr's down outranks the
+// incident's severity: inc closes with reason escalated, then the new down
+// opens. A down that does not outrank inc, or names no check, changes nothing.
+func (n *notifier) escalateLocked(inc *incident, tr Transition) bool {
+	// A restored incident's snapshot names no tripping check, so it cannot
+	// say what severity the target would page at now.
+	if tr.Check == "" {
+		return false
+	}
+	routes := n.routes.Load()
+	if downSeverity(tr, routes).rank() <= inc.Down.Severity.rank() {
+		return false
+	}
+	id, ok := n.newIDLocked(prefixEvent)
+	if !ok {
+		return false
+	}
+	ev := newDownEventIn(id, n.cfg.Collector, tr, routes)
+	if !n.closeLocked(inc, tr.At, nil, reasonEscalated) {
+		return false
+	}
+	sinks, mention := n.routeLocked(ev, tr.Target.Route)
+	n.b.openIncident(ev, targetDefOf(tr.Target), downSinceOf(tr), sinks, mention)
+	n.log.Info("incident escalated", "target", tr.Target.Name, "event", id, "check", tr.Check,
+		"from", string(inc.Down.Severity), "to", string(ev.Severity))
+	return true
 }
 
 func (n *notifier) closeLocked(inc *incident, at time.Time, deps []string, reason string) bool {

@@ -487,6 +487,7 @@ func TestClassifyTLSAnswer(t *testing.T) {
 			err: &certExpiryError{
 				notAfter: time.Date(2026, 1, 7, 0, 0, 0, 0, time.UTC),
 				name:     "nas.tailnet.ts.net",
+				expired:  false,
 			},
 		},
 		{

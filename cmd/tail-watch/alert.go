@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -91,6 +92,9 @@ type alertConfig struct {
 	// QueueCap is the transition FIFO limit. Zero selects the default.
 	// Negative keeps no queue slots, so every transition is a dirty snapshot.
 	QueueCap int
+	// Routes is the notifier's live route table, so the alerter ranks an
+	// escalation as the notifier will. Nil ranks without routes.
+	Routes *atomic.Pointer[routeTable]
 }
 
 type tripInfo struct {
@@ -100,6 +104,10 @@ type tripInfo struct {
 	Since    time.Time
 	Failures int
 	Path     pathInfo
+	// Severity is what the trip ranked at when its incident opened or last
+	// escalated, the baseline the notifier also holds on the incident. A later
+	// route edit does not re-rank it. Empty for a restored incident.
+	Severity Severity
 }
 
 type checkState struct {
@@ -118,6 +126,12 @@ type checkState struct {
 	openPath        pathInfo
 	openSince       time.Time
 	openCount       int
+	// escalateAfter is when a holdable failure of a DOWN target with a
+	// reachability parent may escalate: the grace a hold gives a target that is
+	// not yet down. Zero until such a failure starts the window; a pass or a
+	// failure at any other layer clears it, so the window covers one unbroken
+	// run of reachability failures.
+	escalateAfter time.Time
 }
 
 type holdState struct {
@@ -177,6 +191,7 @@ type alerter struct {
 	syncing        bool
 	pendingOut     []string
 	falls          []fallOpen
+	routes         *atomic.Pointer[routeTable]
 }
 
 func newAlerter(cfg alertConfig) (*alerter, error) {
@@ -215,6 +230,7 @@ func newAlerter(cfg alertConfig) (*alerter, error) {
 		syncing:        false,
 		pendingOut:     nil,
 		falls:          nil,
+		routes:         cfg.Routes,
 	}
 	a.cond = sync.NewCond(&a.mu)
 	if cfg.Registerer != nil {
@@ -371,6 +387,7 @@ func newCheckState() *checkState {
 		openPath:        pathInfo{Kind: "", Endpoint: "", DERP: "", Latency: 0},
 		openSince:       time.Time{},
 		openCount:       0,
+		escalateAfter:   time.Time{},
 	}
 }
 
@@ -382,6 +399,7 @@ func (a *alerter) observeSuccess(ts *targetState, cs *checkState) []string {
 	cs.lastErr = nil
 	cs.sawSuccess = true
 	cs.opened = false
+	cs.escalateAfter = time.Time{}
 	if ts.hold.on && ts.hold.check == checkName(ts, cs) {
 		a.disarmHold(ts)
 	}
@@ -427,6 +445,7 @@ func (a *alerter) observeFailure(ts *targetState, cs *checkState, cl Classified)
 	}
 	a.freezeOpen(cs)
 	if ts.state == StateDown {
+		a.escalate(ts, cs)
 		return nil
 	}
 	if ts.hold.on && holdable(cl.Layer) {
@@ -452,6 +471,9 @@ func (a *alerter) recordFailure(cs *checkState, cl Classified) {
 	cs.lastErr = cl.Err
 	cs.lastLayer = cl.Layer
 	cs.lastPath = cl.Path
+	if !holdable(cl.Layer) {
+		cs.escalateAfter = time.Time{}
+	}
 	if cs.consecFail == 0 {
 		cs.runStart = resultTime(cl, a.now())
 	}
@@ -493,7 +515,7 @@ func (a *alerter) startHold(ts *targetState, check string) {
 	if parent == nil {
 		return
 	}
-	window := parent.target.Interval*time.Duration(failThreshold(parent.target.FailThreshold)) + parent.target.Timeout
+	window := holdWindow(parent)
 	ts.hold.gen++
 	gen := ts.hold.gen
 	ts.hold.on = true
@@ -552,6 +574,8 @@ func (a *alerter) disarmHold(ts *targetState) {
 }
 
 func (a *alerter) enterDown(ts *targetState, cs *checkState) []string {
+	cs.failedSinceDown = true
+	cs = a.highestTripped(ts, cs)
 	a.applyTrip(ts, cs)
 	cs.failedSinceDown = true
 	ts.releasing = false
@@ -600,11 +624,111 @@ func (a *alerter) emitFreshDown(ts *targetState, from State) []string {
 	return rel
 }
 
+// holdWindow is how long a child's reachability failure waits for parent to
+// reach its own threshold.
+func holdWindow(parent *targetState) time.Duration {
+	return parent.target.Interval*time.Duration(failThreshold(parent.target.FailThreshold)) + parent.target.Timeout
+}
+
+// severityOf is the severity a down tripped by check failing with err would
+// carry, ranked as the notifier ranks it: the check's, then the live route's,
+// then the target's. A restored incident has no tripping check, so it ranks
+// below every check. err must be the one the transition will carry
+// (tripFrom's), or the notifier ranks it otherwise.
+func (a *alerter) severityOf(ts *targetState, check string, err error) Severity {
+	if check == "" {
+		return ""
+	}
+	var routes *routeTable
+	if a.routes != nil {
+		routes = a.routes.Load()
+	}
+	return failureSeverity(ts.target, check, err, routes)
+}
+
+// highestTripped is the check at its failure threshold whose severity ranks
+// highest, preferring cs on a tie, so a target whose checks trip together
+// opens one incident at the highest severity.
+func (a *alerter) highestTripped(ts *targetState, cs *checkState) *checkState {
+	name := checkName(ts, cs)
+	best, bestRank := cs, a.severityOf(ts, name, tripFrom(cs, name).Err).rank()
+	need := failThreshold(ts.target.FailThreshold)
+	for _, chk := range ts.target.Checks {
+		other := ts.checks[chk.String()]
+		if other == nil || other == cs || !other.lastFail || other.consecFail < need {
+			continue
+		}
+		if r := a.severityOf(ts, chk.String(), tripFrom(other, chk.String()).Err).rank(); r > bestRank {
+			best, bestRank = other, r
+		}
+	}
+	if best != cs {
+		a.freezeOpen(best)
+	}
+	return best
+}
+
+// escalate moves the trip of a target with an open incident to cs when cs,
+// at its threshold, now fails with a higher severity than the trip, and emits
+// DOWN -> DOWN. The notifier decides whether the incident escalates. The new
+// trip carries cs's latest failure, which may be the tripping check's own: a
+// warn tier whose port then closes fails with the target's severity. The
+// outage still began at downSince. Severity only rises, so a trip moves at
+// most once per rank.
+func (a *alerter) escalate(ts *targetState, cs *checkState) {
+	if !ts.incidentOpen() || ts.flapping || ts.releasing {
+		return
+	}
+	name := checkName(ts, cs)
+	sev := a.severityOf(ts, name, cs.lastErr)
+	if sev.rank() <= ts.trip.Severity.rank() {
+		return
+	}
+	if a.parentMayExplain(ts, cs) {
+		return
+	}
+	trip := tripFrom(cs, name)
+	trip.Err, trip.Layer, trip.Path = cs.lastErr, cs.lastLayer, cs.lastPath
+	trip.Since = ts.downSince
+	trip.Severity = sev
+	ts.trip = trip
+	a.emit(ts, StateDown, StateDown, false, nil)
+}
+
+// parentMayExplain reports whether cs's latest failure may be its parent's
+// outage rather than its own, so it must not escalate yet. Like a hold on a
+// target that is not yet down, a reachability failure under a reachability
+// parent waits out the parent's threshold, and never escalates while an
+// ancestor is down.
+func (a *alerter) parentMayExplain(ts *targetState, cs *checkState) bool {
+	parent := a.targets[a.parents[ts.target.Name]]
+	if !holdable(cs.lastLayer) || parent == nil || !a.suppressor(parent.target.Name) {
+		return false
+	}
+	if a.ancestorDown(ts.target.Name) {
+		return true
+	}
+	now := a.now()
+	if cs.escalateAfter.IsZero() {
+		cs.escalateAfter = now.Add(holdWindow(parent))
+	}
+	return now.Before(cs.escalateAfter)
+}
+
+// restartEscalationWindows drops every check's escalation window, so the next
+// reachability failure waits out a full hold window again.
+func (ts *targetState) restartEscalationWindows() {
+	for _, cs := range ts.checks {
+		cs.escalateAfter = time.Time{}
+	}
+}
+
 func (a *alerter) applyTrip(ts *targetState, cs *checkState) {
 	trip := tripFrom(cs, checkName(ts, cs))
 	if ts.incidentOpen() {
 		return
 	}
+	trip.Severity = a.severityOf(ts, trip.Check, trip.Err)
 	ts.trip = trip
 	ts.downSince = trip.Since
 }
@@ -612,7 +736,7 @@ func (a *alerter) applyTrip(ts *targetState, cs *checkState) {
 func emptyTrip() tripInfo {
 	return tripInfo{
 		Check: "", Layer: layerNone, Err: nil, Since: time.Time{}, Failures: 0,
-		Path: pathInfo{Kind: "", Endpoint: "", DERP: "", Latency: 0},
+		Path: pathInfo{Kind: "", Endpoint: "", DERP: "", Latency: 0}, Severity: "",
 	}
 }
 
@@ -621,12 +745,12 @@ func tripFrom(cs *checkState, check string) tripInfo {
 		since := cs.openSince
 		return tripInfo{
 			Check: check, Layer: cs.openLayer, Err: cs.openErr,
-			Since: since, Failures: cs.openCount, Path: cs.openPath,
+			Since: since, Failures: cs.openCount, Path: cs.openPath, Severity: "",
 		}
 	}
 	return tripInfo{
 		Check: check, Layer: cs.lastLayer, Err: cs.lastErr,
-		Since: cs.runStart, Failures: cs.consecFail, Path: cs.lastPath,
+		Since: cs.runStart, Failures: cs.consecFail, Path: cs.lastPath, Severity: "",
 	}
 }
 

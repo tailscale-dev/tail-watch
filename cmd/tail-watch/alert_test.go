@@ -169,7 +169,7 @@ func TestOrderedDelivery(t *testing.T) {
 	var mu sync.Mutex
 	var got []Transition
 	al, err := newAlerter(alertConfig{
-		Clock: clk, Targets: []*Target{target}, Parents: nil, Recheck: nil, Registerer: reg, QueueCap: 0,
+		Clock: clk, Targets: []*Target{target}, Parents: nil, Recheck: nil, Registerer: reg, QueueCap: 0, Routes: nil,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1051,6 +1051,7 @@ func testAlerterOpt(
 		Recheck:    nil,
 		Registerer: prometheus.NewRegistry(),
 		QueueCap:   queue,
+		Routes:     nil,
 	}
 	cfg.Recheck = func(name string) {
 		tr.mu.Lock()

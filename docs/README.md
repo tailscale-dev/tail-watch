@@ -30,6 +30,8 @@ need to do.
   an optional role check taken from the tailnet policy.
 - [Route notifications](how-to/notification-routes.md): choose `page` or `warn`
   and which sinks hear a monitor.
+- [Warn before a certificate pages](how-to/tls-expiry-tiers.md): a `warn` at 14
+  days and a `page` at 3 from two `tls:` checks.
 - [Send alerts to Slack](how-to/slack-sink.md)
 - [Send alerts to Microsoft Teams](how-to/teams-sink.md): Adaptive Cards via a
   Workflows webhook.

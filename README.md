@@ -17,14 +17,16 @@ suppressed NAS shown as "behind nyc-router"](docs/images/monitor-ui-list.png)
 ## What you get
 
 - **Five checks.** `icmp`, `tcp`, `http` (with an optional body match), `tsping` and
-  `tls` (certificate expiry), run on each target's interval and timeout.
+  `tls` (certificate expiry, with its own warning window and severity), run on each
+  target's interval and timeout.
 - **A named failure layer.** Every failed check is labeled `unrouted`, `control`,
   `tunnel`, `lan` or `service`, so the alert starts the diagnosis.
 - **Router-aware alerts.** tail-watch learns which subnet router a LAN target depends
   on and suppresses the devices behind it while the router is down.
 - **One alert per outage.** Alerts fire on state changes, with flap damping, to
   Slack, Microsoft Teams or a signed webhook. Routes pick which sinks hear a monitor,
-  and a sink can keep its queue on disk across restarts.
+  and a sink can keep its queue on disk across restarts. An open warning escalates to a
+  page when a more urgent check fails.
 - **Prometheus metrics and a health check.** `/metrics` and `/healthz` sit beside a
   status page at `/`.
 - **An opt-in monitor UI** to add, edit and delete monitors on a running collector.

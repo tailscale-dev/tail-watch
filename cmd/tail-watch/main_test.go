@@ -53,7 +53,7 @@ func TestBindChecksTLS(t *testing.T) {
 	}
 	target := &Target{
 		Dynamic: false, Name: "nas", Addr: "nas", Checks: []check{
-			tlsCheck{port: 443, clock: nil, resolver: nil, roots: nil},
+			tlsCheck{port: 443, window: 0, windowRaw: "", severity: "", clock: nil, resolver: nil, roots: nil},
 			tspingCheck{resolver: nil},
 		},
 		Site: "", Severity: "", Parent: "", InsecureTLS: false,
@@ -80,12 +80,27 @@ func TestBindChecksTLS(t *testing.T) {
 		watch:     nil, probeMu: sync.Mutex{}, probes: nil,
 	}
 	bare := &Target{
-		Dynamic: false, Name: "web", Addr: "web.example",
-		Checks: []check{tlsCheck{port: 443, clock: nil, resolver: nil, roots: nil}},
-		Site:   "", Severity: "", Parent: "", InsecureTLS: false,
-		Interval: 0, Timeout: 0, FailThreshold: 0, RecoverThreshold: 0,
-		FlapLimit: 0, FlapWindow: 0, Network: "", Implicit: false,
-		StableID: "", NodeID: 0, Route: "",
+		Dynamic: false,
+		Name:    "web",
+		Addr:    "web.example",
+		Checks: []check{
+			tlsCheck{port: 443, window: 0, windowRaw: "", severity: "", clock: nil, resolver: nil, roots: nil},
+		},
+		Site:             "",
+		Severity:         "",
+		Parent:           "",
+		InsecureTLS:      false,
+		Interval:         0,
+		Timeout:          0,
+		FailThreshold:    0,
+		RecoverThreshold: 0,
+		FlapLimit:        0,
+		FlapWindow:       0,
+		Network:          "",
+		Implicit:         false,
+		StableID:         "",
+		NodeID:           0,
+		Route:            "",
 	}
 	local.bindChecks(bare)
 	unwired := bare.Checks[0].(tlsCheck)

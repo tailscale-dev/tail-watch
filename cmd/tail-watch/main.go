@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -411,6 +412,10 @@ func (a *app) startCollectors(ctx context.Context, p *prober.Prober) *runtimeReg
 	}
 	reg := newRuntimeRegistry(ctx, a, proberStarter{p: p})
 	a.registry = reg
+	var routes *atomic.Pointer[routeTable]
+	if a.notify != nil {
+		routes = &a.notify.routes
+	}
 	al, err := newAlerter(alertConfig{
 		Clock:      a.clock,
 		Targets:    targets,
@@ -418,6 +423,7 @@ func (a *app) startCollectors(ctx context.Context, p *prober.Prober) *runtimeReg
 		Recheck:    reg.enqueueRecheck,
 		Registerer: a.metricRegisterer(),
 		QueueCap:   0,
+		Routes:     routes,
 	})
 	if err != nil && a.log != nil {
 		a.log.ErrorContext(ctx, "parent graph", "err", err)

@@ -57,7 +57,24 @@
   falls back to the 30s `Status()` cache only while that view is unseeded.
   A `tls:` check dials through `netEnv`, takes the verified name from the
   owning peer's DNS name and not from a subnet route, and fails when the leaf
-  expires within 7 days.
+  expires within its window (`tls:443|14d`, default 7 days). `tls:443|14d|warn` also
+  sets a severity, but `tlsCheck.severityFor(err)` applies it only to an unexpired leaf
+  inside the window: a refused dial or a bad chain fails every tier alike and takes the
+  target's severity. The alerter and the notifier must rank the error the transition
+  carries, or the notifier refuses the alerter's escalation candidate.
+- Escalation: while `DOWN`, a check at its threshold whose latest failure outranks the
+  trip emits `DOWN -> DOWN` (`alerter.escalate`, the tripping check included). The
+  notifier maps a down with an open incident to `mapEscalate`; `escalateLocked` closes the
+  incident with `reason: escalated` and opens a new down. A restored snapshot names no
+  check and is never a candidate. Severity never drops before recovery. The alerter ranks
+  candidates with the notifier's live route table (`alertConfig.Routes`) through the
+  shared `failureSeverity`, against `tripInfo.Severity`: the rank stored when the incident
+  opened or escalated, the same baseline the notifier keeps, so a UI route edit in either
+  direction cannot split them. Under a reachability parent, a control or tunnel failure
+  never escalates while an ancestor is down and otherwise waits out the parent's hold
+  window (`parentMayExplain`, `checkState.escalateAfter`, cleared by a pass, another
+  layer's failure, an ancestor outage in `syncPass`, or a parent change in
+  `UpdateParents`). An escalation keeps `downSince` as the trip's `Since`.
 - `collector.local_only` runs the collector with no tailscaled (the ProxyGroup
   sidecar placement): `config.go` defaults a network-less target to `local`
   and rejects `network: tailnet`, `tsping`, the UI, `collector.setec`, and

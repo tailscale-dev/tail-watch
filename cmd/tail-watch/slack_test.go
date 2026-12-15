@@ -99,14 +99,19 @@ func TestSlackGolden(t *testing.T) {
 	mention := slackSinkCfg(func(sc *SinkConfig) { sc.MentionOnPage = "<!subteam^S0123ABC>" })
 	linked := slackSinkCfg(func(sc *SinkConfig) { sc.StatusURL = "https://monitor-nyc.example.ts.net:9109" })
 
+	escalated := rec
+	escalated.Reason = reasonEscalated
+	escalated.Check = warnTier
+
 	cases := map[string][]byte{
-		"down":               renderJSON(t, []Event{down}, slackSinkCfg(nil)),
-		"down-mention":       renderJSON(t, []Event{down}, mention),
-		"recovered":          renderJSON(t, []Event{rec}, mention),
-		"router-14-deps":     renderJSON(t, []Event{routerDown}, slackSinkCfg(nil)),
-		"warn-with-mention":  renderJSON(t, []Event{warnDown}, mention),
-		"down-status-link":   renderJSON(t, []Event{down}, linked),
-		"down-route-mention": renderMentions(t, []Event{down, warnDown}, mention, []string{"<!subteam^S0DB>", ""}),
+		"recovered-escalated": renderJSON(t, []Event{escalated}, slackSinkCfg(nil)),
+		"down":                renderJSON(t, []Event{down}, slackSinkCfg(nil)),
+		"down-mention":        renderJSON(t, []Event{down}, mention),
+		"recovered":           renderJSON(t, []Event{rec}, mention),
+		"router-14-deps":      renderJSON(t, []Event{routerDown}, slackSinkCfg(nil)),
+		"warn-with-mention":   renderJSON(t, []Event{warnDown}, mention),
+		"down-status-link":    renderJSON(t, []Event{down}, linked),
+		"down-route-mention":  renderMentions(t, []Event{down, warnDown}, mention, []string{"<!subteam^S0DB>", ""}),
 		"recovered-removed": renderJSON(
 			t,
 			[]Event{

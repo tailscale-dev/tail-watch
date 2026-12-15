@@ -153,7 +153,26 @@ func TestPayloadGolden(t *testing.T) {
 	warn.Target.Severity = SeverityWarn
 	warn.Layer = layerLAN
 
+	tiered := goldenTransition()
+	tiered.Check = "tls:443|14d|warn"
+	tiered.Target.Checks = []check{mustCheck(t, "tls:443|14d|warn"), mustCheck(t, "tls:443|3d")}
+	tiered.Layer = layerService
+	tiered.Err = &certExpiryError{
+		notAfter: time.Date(2026, 4, 12, 0, 0, 0, 0, time.UTC),
+		name:     "nyc-nas.tailnet.ts.net",
+		expired:  false,
+	}
+
 	cases := map[string]Event{
+		"target.down.check-severity": newDownEvent("evt_01JAB3K9T6M4X2Q8R7N5W0YZCN", goldenCollector(), tiered),
+		"target.recovered.escalated": newRecoveredEvent(
+			"evt_01JAB3K9T6M4X2Q8R7N5W0YZCP",
+			goldenCollector(),
+			inc,
+			recAt,
+			nil,
+			reasonEscalated,
+		),
 		"target.down":          down,
 		"target.down.implicit": newDownEvent("evt_01JAB3K9T6M4X2Q8R7N5W0YZCE", goldenCollector(), implicit),
 		"target.down.warn":     newDownEvent("evt_01JAB3K9T6M4X2Q8R7N5W0YZCF", goldenCollector(), warn),
@@ -265,7 +284,8 @@ func TestMapTransition(t *testing.T) {
 		{"UNKNOWN to DOWN pages", StateUnknown, StateDown, false, false, mapDown},
 		{"UP to DOWN", StateUp, StateDown, false, false, mapDown},
 		{"SUPPRESSED to DOWN", StateSuppressed, StateDown, false, false, mapDown},
-		{"DOWN again with open incident dedupes", StateSuppressed, StateDown, false, true, mapNone},
+		{"DOWN again with open incident may escalate", StateSuppressed, StateDown, false, true, mapEscalate},
+		{"DOWN to DOWN with open incident may escalate", StateDown, StateDown, false, true, mapEscalate},
 		{"DOWN to UP with open incident", StateDown, StateUp, false, true, mapRecovered},
 		{"SUPPRESSED to UP with open incident", StateSuppressed, StateUp, false, true, mapRecovered},
 		{"UNKNOWN to UP is silent", StateUnknown, StateUp, false, false, mapNone},
