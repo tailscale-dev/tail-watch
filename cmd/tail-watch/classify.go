@@ -61,6 +61,7 @@ const (
 	errTimeout errClass = "timeout"
 	errHTTP    errClass = "http"
 	errTLS     errClass = "tls"
+	errNoPeer  errClass = "no_peer"
 	errOther   errClass = "other"
 )
 
@@ -96,6 +97,7 @@ type targetRegistry interface {
 type classifyInput struct {
 	local         bool
 	tsping        bool
+	keyExpiry     bool
 	errClass      errClass
 	nodeTarget    bool
 	handlerKnown  bool
@@ -410,6 +412,7 @@ func (c *classifier) baseInput(res Result) classifyInput {
 	in := classifyInput{
 		local:      res.Target.Network == NetworkLocal,
 		tsping:     res.Kind == checkTSPing,
+		keyExpiry:  res.Kind == checkKeyExpiry,
 		errClass:   classifyErr(res.Err),
 		nodeTarget: c.isNodeTarget(res.Target),
 
@@ -705,7 +708,7 @@ func (c *classifier) writePath(target string, path pathInfo) {
 }
 
 func needsTunnel(in classifyInput) bool {
-	if in.local || in.tsping || !in.handlerKnown {
+	if in.local || in.tsping || in.keyExpiry || !in.handlerKnown {
 		return false
 	}
 	if offline, ok := in.handlerOnline.Get(); ok && !offline {
@@ -716,7 +719,7 @@ func needsTunnel(in classifyInput) bool {
 }
 
 func needsICMP(in classifyInput) bool {
-	if in.tsping || answeredByError(in.errClass) {
+	if in.tsping || in.keyExpiry || answeredByError(in.errClass) {
 		return false
 	}
 	if !in.local {
@@ -739,13 +742,19 @@ func answeredByError(class errClass) bool {
 	switch class {
 	case errRefused, errHTTP, errTLS:
 		return true
-	case errNone, errTimeout, errOther:
+	case errNone, errTimeout, errNoPeer, errOther:
 		return false
 	}
 	return false
 }
 
 func decideLayer(in classifyInput) layer {
+	if in.keyExpiry {
+		if in.errClass == errNoPeer {
+			return layerUnrouted
+		}
+		return layerControl
+	}
 	if in.local {
 		return decideDevice(in)
 	}
@@ -801,6 +810,9 @@ func classifyErr(err error) errClass {
 	var leaf leafDateError
 	if errors.As(err, &leaf) || certErr(err) {
 		return errTLS
+	}
+	if _, ok := errors.AsType[*keyNoPeerError](err); ok {
+		return errNoPeer
 	}
 	return errOther
 }

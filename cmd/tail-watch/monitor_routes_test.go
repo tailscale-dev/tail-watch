@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"tailscale.com/tstime"
@@ -525,6 +526,7 @@ func TestRoutePreviewTags(t *testing.T) {
 		NodeID: 9, StableID: "", Name: "db", DNSName: "db.tailnet.ts.net", HostName: "db",
 		IPs: []netip.Addr{netip.MustParseAddr("100.64.0.9")}, Routes: nil, AllowedIPs: nil,
 		Tags: []string{"tag:other"}, Online: opt.NewBool(true),
+		KeyExpiry: time.Time{}, Expired: false,
 	}}, seeded: true}
 	status, got = e.do(t, http.MethodPost, "/api/v1/route-preview", body)
 	if status != http.StatusOK {
@@ -540,6 +542,7 @@ func TestRoutePreviewTags(t *testing.T) {
 		NodeID: 9, StableID: "", Name: "db", DNSName: "db.tailnet.ts.net", HostName: "db",
 		IPs: []netip.Addr{netip.MustParseAddr("100.64.0.9")}, Routes: nil, AllowedIPs: nil,
 		Tags: []string{"tag:db"}, Online: opt.NewBool(true),
+		KeyExpiry: time.Time{}, Expired: false,
 	}}, seeded: true}
 	status, got = e.do(t, http.MethodPost, "/api/v1/route-preview", body)
 	if status != http.StatusOK {

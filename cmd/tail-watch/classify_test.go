@@ -43,6 +43,7 @@ func TestDecideLayers(t *testing.T) {
 			in: classifyInput{errClass: errTimeout, handlerKnown: true, handlerOnline: offline,
 				local:        false,
 				tsping:       false,
+				keyExpiry:    false,
 				nodeTarget:   false,
 				tunnelOK:     "",
 				deviceICMPOK: "",
@@ -54,6 +55,7 @@ func TestDecideLayers(t *testing.T) {
 			in: classifyInput{errClass: errTimeout, handlerKnown: true, handlerOnline: online, tunnelOK: down,
 				local:        false,
 				tsping:       false,
+				keyExpiry:    false,
 				nodeTarget:   false,
 				deviceICMPOK: "",
 			},
@@ -70,6 +72,7 @@ func TestDecideLayers(t *testing.T) {
 
 				local:      false,
 				tsping:     false,
+				keyExpiry:  false,
 				nodeTarget: false,
 			},
 			want: layerLAN,
@@ -79,6 +82,7 @@ func TestDecideLayers(t *testing.T) {
 			in: classifyInput{errClass: errRefused, handlerKnown: true, handlerOnline: online, tunnelOK: up,
 				local:        false,
 				tsping:       false,
+				keyExpiry:    false,
 				nodeTarget:   false,
 				deviceICMPOK: "",
 			},
@@ -95,6 +99,7 @@ func TestDecideLayers(t *testing.T) {
 
 				local:      false,
 				tsping:     false,
+				keyExpiry:  false,
 				nodeTarget: false,
 			},
 			want: layerService,
@@ -110,6 +115,7 @@ func TestDecideLayers(t *testing.T) {
 
 				local:        false,
 				tsping:       false,
+				keyExpiry:    false,
 				deviceICMPOK: "",
 			},
 			want: layerService,
@@ -124,8 +130,9 @@ func TestDecideLayers(t *testing.T) {
 				tunnelOK:      up,
 				deviceICMPOK:  down,
 
-				local:  false,
-				tsping: false,
+				local:     false,
+				tsping:    false,
+				keyExpiry: false,
 			},
 			want: layerService,
 		},
@@ -134,6 +141,7 @@ func TestDecideLayers(t *testing.T) {
 			in: classifyInput{errClass: errTimeout, handlerKnown: true, handlerOnline: unset, tunnelOK: down,
 				local:        false,
 				tsping:       false,
+				keyExpiry:    false,
 				nodeTarget:   false,
 				deviceICMPOK: "",
 			},
@@ -150,6 +158,7 @@ func TestDecideLayers(t *testing.T) {
 
 				local:      false,
 				tsping:     false,
+				keyExpiry:  false,
 				nodeTarget: false,
 			},
 			want: layerLAN,
@@ -157,6 +166,7 @@ func TestDecideLayers(t *testing.T) {
 		{name: "missing handler", in: classifyInput{errClass: errTimeout,
 			local:         false,
 			tsping:        false,
+			keyExpiry:     false,
 			nodeTarget:    false,
 			handlerKnown:  false,
 			handlerOnline: "",
@@ -166,6 +176,7 @@ func TestDecideLayers(t *testing.T) {
 		{name: "missing node ip", in: classifyInput{errClass: errOther,
 			local:         false,
 			tsping:        false,
+			keyExpiry:     false,
 			nodeTarget:    false,
 			handlerKnown:  false,
 			handlerOnline: "",
@@ -176,6 +187,7 @@ func TestDecideLayers(t *testing.T) {
 			name: "tsping online",
 			in: classifyInput{tsping: true, handlerKnown: true, handlerOnline: online, tunnelOK: down,
 				local:        false,
+				keyExpiry:    false,
 				errClass:     "",
 				nodeTarget:   false,
 				deviceICMPOK: "",
@@ -186,6 +198,7 @@ func TestDecideLayers(t *testing.T) {
 			name: "tsping offline",
 			in: classifyInput{tsping: true, handlerKnown: true, handlerOnline: offline,
 				local:        false,
+				keyExpiry:    false,
 				errClass:     "",
 				nodeTarget:   false,
 				tunnelOK:     "",
@@ -197,6 +210,7 @@ func TestDecideLayers(t *testing.T) {
 			name: "tsping presence unknown",
 			in: classifyInput{tsping: true, handlerKnown: true, handlerOnline: unset,
 				local:        false,
+				keyExpiry:    false,
 				errClass:     "",
 				nodeTarget:   false,
 				tunnelOK:     "",
@@ -206,6 +220,7 @@ func TestDecideLayers(t *testing.T) {
 		},
 		{name: "local refused", in: classifyInput{local: true, errClass: errRefused,
 			tsping:        false,
+			keyExpiry:     false,
 			nodeTarget:    false,
 			handlerKnown:  false,
 			handlerOnline: "",
@@ -216,6 +231,7 @@ func TestDecideLayers(t *testing.T) {
 			name: "local timeout",
 			in: classifyInput{local: true, errClass: errTimeout, deviceICMPOK: down,
 				tsping:        false,
+				keyExpiry:     false,
 				nodeTarget:    false,
 				handlerKnown:  false,
 				handlerOnline: "",
@@ -227,6 +243,7 @@ func TestDecideLayers(t *testing.T) {
 			name: "local host up",
 			in: classifyInput{local: true, errClass: errTimeout, deviceICMPOK: up,
 				tsping:        false,
+				keyExpiry:     false,
 				nodeTarget:    false,
 				handlerKnown:  false,
 				handlerOnline: "",
@@ -1955,6 +1972,7 @@ func TestNodeTargetSkipsICMPProbe(t *testing.T) {
 
 		local:         false,
 		tsping:        false,
+		keyExpiry:     false,
 		handlerOnline: "",
 		deviceICMPOK:  "",
 	}
@@ -1964,5 +1982,77 @@ func TestNodeTargetSkipsICMPProbe(t *testing.T) {
 	in.nodeTarget = false
 	if !needsICMP(in) {
 		t.Fatal("LAN target with a working tunnel should probe ICMP")
+	}
+}
+
+func TestKeyExpiryClassification(t *testing.T) {
+	t.Parallel()
+	exp := time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name string
+		addr string
+		err  error
+		want layer
+	}{
+		{
+			name: "expiring key on peer",
+			addr: "nyc-router",
+			err:  &keyExpiryError{expiry: exp, name: "nyc-router.tailnet.ts.net", expired: false},
+			want: layerControl,
+		},
+		{
+			name: "expired key on self",
+			addr: "collector",
+			err:  &keyExpiryError{expiry: exp, name: "collector.tailnet.ts.net", expired: true},
+			want: layerControl,
+		},
+		{
+			name: "status error",
+			addr: "nyc-router",
+			err:  errors.New("tailscaled status: dial failed"),
+			want: layerControl,
+		},
+		{
+			name: "no matching peer behind subnet router",
+			addr: "10.20.0.50",
+			err:  &keyNoPeerError{addr: "10.20.0.50"},
+			want: layerUnrouted,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			target := peerTarget("target", tt.addr)
+			target.Checks = []check{mustCheck(t, "key-expiry")}
+			c, pres := newTestClassifier(t, new(fakeEnv), target)
+			seedRouter(pres)
+			var pings, icmps atomic.Int32
+			c.pingFn = func(context.Context, netip.Addr, time.Duration) (*ipnstate.PingResult, error) {
+				pings.Add(1)
+				return nil, errors.New("unexpected disco ping")
+			}
+			c.icmpFn = func(context.Context, netip.Addr, time.Duration) bool {
+				icmps.Add(1)
+				return false
+			}
+			var cons classifiedSink
+			c.addConsumer(&cons)
+			c.Observe(Result{
+				Target:     target,
+				Check:      "key-expiry",
+				Kind:       checkKeyExpiry,
+				Start:      time.Time{},
+				Generation: 0,
+				Latency:    time.Millisecond,
+				Err:        tt.err,
+				Ping:       nil,
+			})
+			if len(cons.got) != 1 || cons.got[0].Layer != tt.want {
+				t.Fatalf("layer = %+v, want %q", cons.got, tt.want)
+			}
+			if pings.Load() != 0 || icmps.Load() != 0 {
+				t.Fatalf("sent supplemental probes: pings=%d icmps=%d", pings.Load(), icmps.Load())
+			}
+		})
 	}
 }

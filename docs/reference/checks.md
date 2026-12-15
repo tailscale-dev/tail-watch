@@ -12,6 +12,7 @@ burst.
 | HTTP request | `http:<url>` or `http:<url>\|<text>` | The status is 2xx or 3xx and, if `<text>` is given, the body contains it. |
 | Tailscale ping | `tsping` | tailscaled reports a disco pong. |
 | TLS certificate | `tls:<port>`, `tls:<port>\|<window>` or `tls:<port>\|<window>\|<severity>` | The handshake succeeds and the leaf expires no sooner than `<window>` from now (7 days by default). |
+| Node key expiry | `key-expiry`, `key-expiry:<window>` or `key-expiry:<window>\|<severity>` | The matching tailnet peer has no expiry or expires no sooner than `<window>` from now (7 days by default). |
 
 The same check string cannot appear twice in one target. Every check that fails
 gets a failure layer; see [Failure layers](../explanation/failure-layers.md).
@@ -24,7 +25,8 @@ declares the intended path:
 - `tailnet` (default): IP checks should use Tailscale. On Linux, a target whose
   `addr` is a literal non-Tailscale IP is a remote subnet and needs accepted
   routes at startup.
-- `local`: the host's ordinary route. `tsping` is rejected on a `local` target.
+- `local`: the host's ordinary route. `tsping` and `key-expiry` are rejected on a
+  `local` target.
 
 See [Monitor remote subnets and local LANs](../how-to/remote-subnets.md).
 
@@ -121,8 +123,8 @@ window, so every tier on the port fails alike and the target opens one incident
 at its own severity. To set a severity with the default window, write
 `tls:443|7d|warn`. Two checks on one port with different windows are different
 checks, so a target can carry `tls:443|14d|warn` and `tls:443|3d|page`; see
-[Warn before a certificate pages](../how-to/tls-expiry-tiers.md). Only `tls:`
-checks take a severity.
+[Warn before a certificate pages](../how-to/tls-expiry-tiers.md). Only `tls:` and
+`key-expiry` checks take a severity.
 
 The verified name is the owning peer's DNS name when `addr` is that peer's
 Tailscale IP, its short name, or its full MagicDNS name. A subnet route does
@@ -135,6 +137,37 @@ least the window (7 days by default) after the check. A leaf that expires sooner
 `certificate expires` and the expiry time in UTC. Chain and hostname checks
 use the system roots. With `insecure_tls: true`, those checks are skipped and
 the leaf dates still apply. The check does not consult a CRL or OCSP.
+
+## `key-expiry`
+
+Checks when the target peer's Tailscale node key expires, using the live IPN bus
+view or the LocalAPI status cache (including the collector node itself). No
+Tailscale API key or credential is used.
+
+`key-expiry` uses a default window of 7 days. `key-expiry:<window>` sets a whole
+number of days or hours (`14d`, `36h`), from 1 hour to 3650 days. Equivalent
+checks on one target, such as `key-expiry` and `key-expiry:7d`, or `14d` and
+`336h`, or two severities on the same window, fail to load as duplicates.
+
+`key-expiry:<window>|<severity>` sets `warn` or `page` when an unexpired key
+expires inside `<window>`. An already-expired key, an unknown peer, or a
+status error takes the target's or route's severity instead, so tiered checks on
+one target escalate cleanly as expiry approaches and open one incident once
+expired.
+
+Peer matching uses `addr` (Tailscale IP, full MagicDNS name, short name, or
+hostname) and never matches a subnet router for a LAN IP behind it. Literal
+non-Tailscale IP addresses (such as `10.20.0.50`) are rejected at load time;
+monitor the subnet router's own Tailscale address instead. If no peer matches
+`addr`, the check fails with `no peer matches <addr>; key-expiry requires a
+tailnet peer` (classified as `unrouted`). Peers with key expiry disabled pass.
+Rejected on `network: local` and under `collector.local_only`.
+
+Put `key-expiry` on its own target (such as `nyc-router-key`) beside a subnet
+router's `tsping`-only target. A router target only serves as a learned
+suppression parent when `tsping` is its only check, so adding `key-expiry`
+to that target causes dependency learning to create an extra implicit `tsping`
+target.
 
 ## Parent rules
 

@@ -405,3 +405,58 @@ func TestTagsForIgnoresLocalTargets(t *testing.T) {
 		t.Fatalf("a local target must not inherit tailnet tags, got %v", got)
 	}
 }
+
+func TestPresenceKeyExpiry(t *testing.T) {
+	t.Parallel()
+	exp := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	later := exp.Add(30 * 24 * time.Hour)
+	st := presenceStatus()
+	for _, ps := range st.Peer {
+		if ps.NodeID == 1 {
+			ps.KeyExpiry = &exp
+			ps.Expired = true
+		}
+	}
+	p := newPresence(nil, nil, nil)
+	p.apply(ipn.Notify{InitialStatus: st})
+
+	peer, ok := p.peer(1)
+	if !ok || !peer.KeyExpiry.Equal(exp) || !peer.Expired {
+		t.Fatalf("seeded key expiry %+v", peer)
+	}
+	other, ok := p.peer(2)
+	if !ok || !other.KeyExpiry.IsZero() || other.Expired {
+		t.Fatalf("non-expiring peer %+v", other)
+	}
+
+	p.apply(ipn.Notify{PeerChangedPatch: []*tailcfg.PeerChange{{
+		NodeID:    1,
+		KeyExpiry: &later,
+
+		DERPRegion:   0,
+		Cap:          0,
+		CapMap:       nil,
+		Endpoints:    nil,
+		Key:          nil,
+		KeySignature: nil,
+		DiscoKey:     nil,
+		Online:       nil,
+		LastSeen:     nil,
+	}}})
+	peer, ok = p.peer(1)
+	if !ok || !peer.KeyExpiry.Equal(later) || peer.Expired {
+		t.Fatalf("patched key expiry %+v", peer)
+	}
+	if online, known := p.Online(1); !online || !known {
+		t.Fatalf("key expiry patch changed online=%v known=%v", online, known)
+	}
+
+	node := nycNode(true)
+	node.KeyExpiry = exp
+	node.Expired = true
+	p.apply(ipn.Notify{PeersChanged: []*tailcfg.Node{node}})
+	peer, ok = p.peer(1)
+	if !ok || !peer.KeyExpiry.Equal(exp) || !peer.Expired {
+		t.Fatalf("node upsert key expiry %+v", peer)
+	}
+}

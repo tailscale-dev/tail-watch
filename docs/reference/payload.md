@@ -13,7 +13,7 @@ not know. Fields that do not apply are omitted, never sent as `null`.
 
 | `type` | `severity` | Sent when |
 | --- | --- | --- |
-| `target.down` | The tripping check's severity when it sets one for that failure (a `tls:` leaf expiring inside its window), else the route's `severity` when the target sets `route`, otherwise the target's `severity`: `page` or `warn` | A target goes `DOWN` and has no open incident, or a check with a higher severity fails while it is `DOWN` (an escalation). |
+| `target.down` | The tripping check's severity when it sets one for that failure (an unexpired `tls:` leaf or `key-expiry` node key inside its window), else the route's `severity` when the target sets `route`, otherwise the target's `severity`: `page` or `warn` | A target goes `DOWN` and has no open incident, or a check with a higher severity fails while it is `DOWN` (an escalation). |
 | `target.recovered` | The severity of the down it resolves | A target with an open incident returns to `UP`, the target is removed, or the incident escalates. |
 | `target.flapping` | `warn` | A target crosses `flap_limit` state changes within `flap_window`. |
 | `collector.started` | `info` | Once, after every target and check has a first result. |
@@ -30,9 +30,10 @@ on its down, so a route edit during the incident does not change the recovery.
 `collector.started` and `test` ignore routes. The route name is not a payload
 field.
 
-A `tls:` check can set its own severity, such as `tls:443|3d|page`, which applies
-when the leaf expires inside the check's window; any other failure of the check
-takes the route's or target's severity. While a target is `DOWN`, a check at
+A `tls:` or `key-expiry` check can set its own severity, such as `tls:443|3d|page`
+or `key-expiry:3d|page`, which applies when the unexpired leaf or node key expires
+inside the check's window; any other failure of the check takes the route's or target's
+severity. While a target is `DOWN`, a check at
 `fail_threshold` whose latest failure carries a severity above the open
 incident's escalates it, even when it is the check that tripped: a
 `target.recovered` with `"reason": "escalated"` closes the open incident, and a

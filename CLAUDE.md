@@ -62,6 +62,13 @@
   inside the window: a refused dial or a bad chain fails every tier alike and takes the
   target's severity. The alerter and the notifier must rank the error the transition
   carries, or the notifier refuses the alerter's escalation candidate.
+  `peerkey.go` adds `key-expiry[:<window>[|<severity>]]`, reading `KeyExpiry` and
+  `Expired` from `presence` (updated via `PeersChanged` upserts, with a
+  forward-compatible `PeerChange.KeyExpiry` patch branch) and falling back to
+  `Status()` for `Self` (including when `presence` has only a hostname match),
+  rejecting `local`, `local_only`, and literal non-Tailscale IPs, classifying as
+  `unrouted` on missing peer and `control` otherwise, and applying `severityFor`
+  only to unexpired keys inside the window.
 - Escalation: while `DOWN`, a check at its threshold whose latest failure outranks the
   trip emits `DOWN -> DOWN` (`alerter.escalate`, the tripping check included). The
   notifier maps a down with an open incident to `mapEscalate`; `escalateLocked` closes the

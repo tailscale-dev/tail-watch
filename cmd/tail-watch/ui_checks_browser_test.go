@@ -805,3 +805,109 @@ func TestUIBrowserTLSEquivalentRowsRejected(t *testing.T) {
 		t.Errorf("rejected save created %v", got)
 	}
 }
+
+// A Node key expiry row saves bare, windowed, and tiered check strings.
+func TestUIBrowserKeyExpiryWindowAndSeverity(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, window, severity, want string
+	}{
+		{"default", "", "", "key-expiry"},
+		{"window", "14d", "", "key-expiry:14d"},
+		{"window and severity", "3d", "page", "key-expiry:3d|page"},
+		{"severity alone keeps the default window", "", "warn", "key-expiry:7d|warn"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			page := uiPage(t, uiPeers())
+			probe := probeOK
+			stubProbe(t, page, &probe)
+			startAdd(t, page, "router", "nyc-router")
+			i := addCheck(t, page, "key-expiry")
+			fillRow(t, page, i, "window", tc.window)
+			choose(t, checkRowLoc(page, i).Locator(".check-severity"), tc.severity)
+			save(t, page)
+			wantSaved(t, page, "router", tc.want)
+		})
+	}
+}
+
+// Editing a monitor with tiered Node key expiry checks shows each tier and
+// saves the updated strings back.
+func TestUIBrowserKeyExpiryEditRoundTrip(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	probe := probeOK
+	stubProbe(t, page, &probe)
+	startAdd(t, page, "router", "nyc-router")
+	for _, tier := range [][2]string{{"14d", "warn"}, {"3d", "page"}} {
+		i := addCheck(t, page, "key-expiry")
+		fillRow(t, page, i, "window", tier[0])
+		choose(t, checkRowLoc(page, i).Locator(".check-severity"), tier[1])
+	}
+	save(t, page)
+	wantSaved(t, page, "router", "key-expiry:14d|warn", "key-expiry:3d|page")
+
+	if err := page.Locator(`button[aria-label="Edit router"]`).Click(); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range [][2]string{{"14d", "warn"}, {"3d", "page"}} {
+		row := checkRowLoc(page, i)
+		if typ, _ := row.Locator(".check-type").InputValue(); typ != "key-expiry" {
+			t.Fatalf("row %d type = %q, want key-expiry", i, typ)
+		}
+		if w, _ := row.Locator(".check-window").InputValue(); w != want[0] {
+			t.Errorf("row %d window = %q, want %q", i, w, want[0])
+		}
+		if s, _ := row.Locator(".check-severity").InputValue(); s != want[1] {
+			t.Errorf("row %d severity = %q, want %q", i, s, want[1])
+		}
+	}
+	choose(t, checkRowLoc(page, 1).Locator(".check-severity"), "warn")
+	save(t, page)
+	want := []string{"key-expiry:14d|warn", "key-expiry:3d|warn"}
+	eventually(t, func() bool { return slices.Equal(savedChecks(t, page, "router"), want) })
+}
+
+// Bad windows and equivalent key-expiry probes report errors on the offending row.
+func TestUIBrowserKeyExpiryErrors(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	startAdd(t, page, "router", "nyc-router")
+	addCheck(t, page, "key-expiry")
+	second := addCheck(t, page, "key-expiry")
+	fillRow(t, page, second, "window", "2w")
+	save(t, page)
+	row := checkRowLoc(page, second)
+	if err := row.Locator(".check-error").WaitFor(); err != nil {
+		t.Fatal(err)
+	}
+	if msg, _ := row.Locator(".check-error").TextContent(); !strings.Contains(msg, "invalid key-expiry window") {
+		t.Errorf("row error = %q", msg)
+	}
+	fillRow(t, page, second, "window", "7d")
+	save(t, page)
+	if err := row.Locator(".check-error").WaitFor(); err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := row.Locator(".check-error").TextContent()
+	wantDup := `duplicate check "key-expiry:7d": it probes the same as "key-expiry"`
+	if !strings.Contains(msg, wantDup) {
+		t.Errorf("dup row error = %q, want %q", msg, wantDup)
+	}
+}
+
+func TestUIBrowserKeyExpiryNonTailscaleIPRejected(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	startAdd(t, page, "nas", "10.20.0.50")
+	i := addCheck(t, page, "key-expiry")
+	save(t, page)
+	row := checkRowLoc(page, i)
+	if err := row.Locator(".check-error").WaitFor(); err != nil {
+		t.Fatal(err)
+	}
+	if msg, _ := row.Locator(".check-error").TextContent(); !strings.Contains(msg, "non-Tailscale IP") {
+		t.Errorf("row error = %q, want non-Tailscale IP", msg)
+	}
+}

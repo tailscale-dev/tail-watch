@@ -31,6 +31,7 @@ const (
 	checkHTTP      = "http"
 	checkTSPing    = "tsping"
 	checkTLS       = "tls"
+	checkKeyExpiry = "key-expiry"
 	httpBodyLimit  = 1 << 20
 	httpExcerpt    = 300
 	statusCacheTTL = 30 * time.Second
@@ -41,6 +42,10 @@ const (
 	// check names no window. A leaf inside the window fails even though
 	// clients still accept it.
 	tlsExpiryWindow = 7 * 24 * time.Hour
+
+	// keyExpiryWindow is how far out a node key must remain valid when a
+	// key-expiry check names no window.
+	keyExpiryWindow = 7 * 24 * time.Hour
 )
 
 type checkBinder interface {
@@ -64,7 +69,7 @@ func parsePort(portStr, kind string) (int, error) {
 // knownCheckKinds lists every check kind parseCheck accepts, in the order the
 // docs present them. A check string's kind is the text before its first colon.
 func knownCheckKinds() []string {
-	return []string{checkICMP, checkTCP, checkHTTP, checkTSPing, checkTLS}
+	return []string{checkICMP, checkTCP, checkHTTP, checkTSPing, checkTLS, checkKeyExpiry}
 }
 
 func parseCheck(s string) (check, error) {
@@ -75,7 +80,14 @@ func parseCheck(s string) (check, error) {
 	case s == checkICMP:
 		return icmpCheck{}, nil
 	case s == checkTSPing:
-		return tspingCheck{}, nil
+		return tspingCheck{resolver: nil}, nil
+	case s == checkKeyExpiry:
+		return keyExpiryCheck{
+			window: keyExpiryWindow, windowRaw: "", severity: "",
+			clock: nil, resolver: nil,
+		}, nil
+	case strings.HasPrefix(s, "key-expiry:"):
+		return parseKeyExpiryCheck(strings.TrimPrefix(s, "key-expiry:"))
 	case strings.HasPrefix(s, "tls:"):
 		return parseTLSCheck(strings.TrimPrefix(s, "tls:"))
 	case strings.HasPrefix(s, "tcp:"):
@@ -233,12 +245,17 @@ func (c tlsCheck) Kind() string { return checkTLS }
 // probeKey is what makes two of a target's checks the same probe. A tls:
 // check is its port and effective window: tls:443, tls:443|7d and
 // tls:443|168h probe alike, and two severities on one port and window always
-// fail together. Every other check is its string.
+// fail together. key-expiry shares the same effective-window normalization.
+// Every other check is its string.
 func probeKey(c check) string {
-	if t, ok := c.(tlsCheck); ok {
-		return fmt.Sprintf("tls:%d|%s", t.port, t.expiryWindow())
+	switch c := c.(type) {
+	case tlsCheck:
+		return fmt.Sprintf("tls:%d|%s", c.port, c.expiryWindow())
+	case keyExpiryCheck:
+		return fmt.Sprintf("key-expiry:%s", c.expiryWindow())
+	default:
+		return c.String()
 	}
-	return c.String()
 }
 
 // severityFor is the severity a failure with err carries: the check's own,
@@ -276,24 +293,32 @@ func parseTLSCheck(rest string) (check, error) {
 		return c, nil
 	}
 	windowStr, sevStr, hasSev := strings.Cut(opts, "|")
-	if c.window, err = parseTLSWindow(windowStr); err != nil {
+	if c.window, err = parseExpiryWindow(windowStr, "TLS"); err != nil {
 		return nil, err
 	}
 	c.windowRaw = windowStr
 	if !hasSev {
 		return c, nil
 	}
+	sev, err := parseCheckSeverity(sevStr, "TLS")
+	if err != nil {
+		return nil, err
+	}
+	c.severity = sev
+	return c, nil
+}
+
+func parseCheckSeverity(sevStr, kind string) (Severity, error) {
 	switch Severity(sevStr) {
 	case SeverityPage, SeverityWarn:
-		c.severity = Severity(sevStr)
-		return c, nil
+		return Severity(sevStr), nil
 	case SeverityInfo:
 	default:
 	}
-	return nil, fmt.Errorf("invalid TLS severity %q: must be page or warn", sevStr)
+	return "", fmt.Errorf("invalid %s severity %q: must be page or warn", kind, sevStr)
 }
 
-func parseTLSWindow(s string) (time.Duration, error) {
+func parseExpiryWindow(s, kind string) (time.Duration, error) {
 	digits, unit := s, time.Duration(0)
 	switch {
 	case strings.HasSuffix(s, "d"):
@@ -304,7 +329,10 @@ func parseTLSWindow(s string) (time.Duration, error) {
 	n, err := strconv.Atoi(digits)
 	if unit == 0 || err != nil || strings.TrimLeft(digits, "0123456789") != "" ||
 		n < 1 || time.Duration(n) > maxTLSWindow/unit {
-		return 0, fmt.Errorf("invalid TLS window %q: want a whole number of days or hours, such as 14d or 36h", s)
+		return 0, fmt.Errorf(
+			"invalid %s window %q: want a whole number of days or hours, such as 14d or 36h",
+			kind, s,
+		)
 	}
 	return time.Duration(n) * unit, nil
 }
@@ -618,6 +646,150 @@ func interpretPing(addr string, pr *ipnstate.PingResult, callErr error) (Result,
 	}
 	res.Latency = time.Duration(pr.LatencySeconds * float64(time.Second))
 	return res, nil
+}
+
+type keyExpiryCheck struct {
+	window    time.Duration
+	windowRaw string
+	severity  Severity
+	clock     tstime.Clock
+	resolver  *tsResolver
+}
+
+func (c keyExpiryCheck) String() string {
+	out := checkKeyExpiry
+	if c.windowRaw != "" {
+		out += ":" + c.windowRaw
+	}
+	if c.severity != "" {
+		out += "|" + string(c.severity)
+	}
+	return out
+}
+
+func (c keyExpiryCheck) Kind() string { return checkKeyExpiry }
+
+func (c keyExpiryCheck) bind(clock tstime.Clock, resolver *tsResolver) check {
+	if clock != nil {
+		c.clock = clock
+	}
+	if resolver != nil {
+		c.resolver = resolver
+	}
+	return c
+}
+
+func (c keyExpiryCheck) expiryWindow() time.Duration {
+	if c.window <= 0 {
+		return keyExpiryWindow
+	}
+	return c.window
+}
+
+func (c keyExpiryCheck) now() time.Time {
+	if c.clock == nil {
+		return tstime.StdClock{}.Now()
+	}
+	return c.clock.Now()
+}
+
+// severityFor applies c.severity only to an unexpired key inside the check's
+// window. Already-expired keys, missing peers, and status failures take the
+// target's or route's severity.
+func (c keyExpiryCheck) severityFor(err error) Severity {
+	expiry, ok := errors.AsType[*keyExpiryError](err)
+	if !ok || expiry.expired {
+		return ""
+	}
+	return c.severity
+}
+
+func parseKeyExpiryCheck(rest string) (check, error) {
+	windowStr, sevStr, hasSev := strings.Cut(rest, "|")
+	window, err := parseExpiryWindow(windowStr, "key-expiry")
+	if err != nil {
+		return nil, err
+	}
+	c := keyExpiryCheck{
+		window: window, windowRaw: windowStr, severity: "",
+		clock: nil, resolver: nil,
+	}
+	if !hasSev {
+		return c, nil
+	}
+	sev, err := parseCheckSeverity(sevStr, "key-expiry")
+	if err != nil {
+		return nil, err
+	}
+	c.severity = sev
+	return c, nil
+}
+
+type keyNoPeerError struct {
+	addr string
+}
+
+func (e *keyNoPeerError) Error() string {
+	return fmt.Sprintf("no peer matches %s; key-expiry requires a tailnet peer", e.addr)
+}
+
+type keyExpiryError struct {
+	expiry  time.Time
+	name    string
+	expired bool
+}
+
+func (e *keyExpiryError) Error() string {
+	if e.expired {
+		if e.expiry.IsZero() {
+			return fmt.Sprintf("node key expired: %s", e.name)
+		}
+		return fmt.Sprintf("node key expired %s: %s", e.expiry.UTC().Format(time.RFC3339), e.name)
+	}
+	return fmt.Sprintf("node key expires %s: %s", e.expiry.UTC().Format(time.RFC3339), e.name)
+}
+
+func (c keyExpiryCheck) Run(ctx context.Context, env netEnv, t *Target) (Result, error) {
+	res := Result{Target: t, Check: c.String(), Kind: c.Kind(),
+		Start:      time.Time{},
+		Generation: 0,
+		Latency:    0,
+		Err:        nil,
+		Ping:       nil,
+	}
+	r := c.resolver
+	if r == nil {
+		r = newTSResolver(c.clock, slog.Default(), func(ctx context.Context) (*ipnstate.Status, error) {
+			return env.LocalClient().Status(ctx)
+		})
+	}
+	start := time.Now()
+	info, found, err := r.peerKey(ctx, t.Addr)
+	res.Latency = time.Since(start)
+	if err != nil {
+		res.Err = err
+		return res, err
+	}
+	if !found {
+		err = &keyNoPeerError{addr: t.Addr}
+		res.Err = err
+		return res, err
+	}
+	if kerr := checkNodeKeyExpiry(info, c.now(), c.expiryWindow()); kerr != nil {
+		res.Err = kerr
+		return res, kerr
+	}
+	return res, nil
+}
+
+func checkNodeKeyExpiry(info peerKeyInfo, now time.Time, window time.Duration) error {
+	if info.expired || (!info.expiry.IsZero() && !info.expiry.After(now)) {
+		return &keyExpiryError{expiry: info.expiry, name: info.name, expired: true}
+	}
+	if !info.expiry.IsZero() && info.expiry.Before(now.Add(window)) {
+		return &keyExpiryError{expiry: info.expiry, name: info.name, expired: false}
+	}
+	return nil
 }
 
 func noMatchingPeer(err error, pr *ipnstate.PingResult) bool {

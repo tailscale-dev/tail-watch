@@ -271,3 +271,120 @@ func TestEscalationAfterRouteRaise(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestNotifierKeyExpiryEscalation(t *testing.T) {
+	t.Parallel()
+	const (
+		keyWarn = "key-expiry:14d|warn"
+		keyPage = "key-expiry:3d|page"
+	)
+	exp := time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC)
+	expiring := &keyExpiryError{expiry: exp, name: "router.tailnet.ts.net", expired: false}
+	keyTr := func(seq uint64, from State, chk string, at time.Time) Transition {
+		tr := downTransition(seq, at)
+		tr.From = from
+		tr.Check = chk
+		tr.Layer = layerControl
+		tr.Err = expiring
+		tr.Target.Checks = []check{mustCheck(t, keyWarn), mustCheck(t, keyPage)}
+		return tr
+	}
+
+	h := escalationHarness(t)
+	now := h.clock.Now()
+	h.n.ObserveTransition(keyTr(1, StateUp, keyWarn, now))
+	h.n.ObserveTransition(keyTr(2, StateDown, keyWarn, now))
+	h.n.ObserveTransition(keyTr(3, StateDown, keyPage, now))
+	h.n.ObserveTransition(keyTr(4, StateDown, keyWarn, now))
+	up := upTransition(5, now)
+	up.Target.Checks = []check{mustCheck(t, keyWarn), mustCheck(t, keyPage)}
+	h.n.ObserveTransition(up)
+
+	all := h.sinks["all"]
+	eventually(t, func() bool { return all.callCount() == 4 })
+	got := deliveredEvents(t, all)
+	warnDown, closed, pageDown, rec := got[0], got[1], got[2], got[3]
+	if warnDown.Type != EventDown || warnDown.Severity != SeverityWarn || warnDown.Check != keyWarn {
+		t.Fatalf("first down %+v", warnDown)
+	}
+	if closed.Type != EventRecovered || closed.Reason != reasonEscalated || closed.DownEventID != warnDown.ID ||
+		closed.Severity != SeverityWarn {
+		t.Fatalf("escalated close %+v", closed)
+	}
+	if pageDown.Type != EventDown || pageDown.Severity != SeverityPage || pageDown.Check != keyPage {
+		t.Fatalf("page down %+v", pageDown)
+	}
+	if rec.Type != EventRecovered || rec.Reason != "" || rec.DownEventID != pageDown.ID {
+		t.Fatalf("recovery %+v", rec)
+	}
+
+	pager := h.sinks["pager"]
+	eventually(t, func() bool { return pager.callCount() == 2 })
+	paged := deliveredEvents(t, pager)
+	if paged[0].ID != pageDown.ID || paged[1].ID != rec.ID {
+		t.Fatalf("pager got %+v", paged)
+	}
+}
+
+func TestNotifierKeyExpiryExpiredSinglePage(t *testing.T) {
+	t.Parallel()
+	const (
+		keyWarn = "key-expiry:14d|warn"
+		keyPage = "key-expiry:3d|page"
+	)
+	exp := time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC)
+	expired := &keyExpiryError{expiry: exp, name: "router.tailnet.ts.net", expired: true}
+	router := alertTarget("nyc-router", keyWarn, keyPage)
+	an := newAlertedNotifier(t, t.TempDir(), []*Target{router})
+	an.start(t)
+	pass(an.al, router)
+	for _, chk := range []string{keyWarn, keyPage} {
+		for range 3 {
+			cl := failClass(router, chk, layerControl, time.Time{})
+			cl.Err = expired
+			an.al.ObserveClassified(cl)
+		}
+	}
+	f := an.sinks["a"]
+	eventually(t, func() bool { return len(targetEvents(t, f)) == 1 })
+	time.Sleep(50 * time.Millisecond)
+	got := targetEvents(t, f)
+	if len(got) != 1 || got[0].Type != EventDown || got[0].Severity != SeverityPage || got[0].Check != keyWarn {
+		t.Fatalf("got %+v, want one page down on %s", got, keyWarn)
+	}
+}
+
+func TestNotifierKeyExpirySingleTierCrossesExpiry(t *testing.T) {
+	t.Parallel()
+	const keyWarn = "key-expiry:14d|warn"
+	exp := time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC)
+	expiring := &keyExpiryError{expiry: exp, name: "router.tailnet.ts.net", expired: false}
+	expired := &keyExpiryError{expiry: exp, name: "router.tailnet.ts.net", expired: true}
+	router := alertTarget("nyc-router", keyWarn)
+	an := newAlertedNotifier(t, t.TempDir(), []*Target{router})
+	an.start(t)
+	pass(an.al, router)
+	for range 3 {
+		cl := failClass(router, keyWarn, layerControl, time.Time{})
+		cl.Err = expiring
+		an.al.ObserveClassified(cl)
+	}
+	f := an.sinks["a"]
+	eventually(t, func() bool { return len(targetEvents(t, f)) == 1 })
+	first := targetEvents(t, f)[0]
+	if first.Type != EventDown || first.Severity != SeverityWarn || first.Check != keyWarn {
+		t.Fatalf("first down %+v", first)
+	}
+
+	cl := failClass(router, keyWarn, layerControl, time.Time{})
+	cl.Err = expired
+	an.al.ObserveClassified(cl)
+	eventually(t, func() bool { return len(targetEvents(t, f)) == 3 })
+	got := targetEvents(t, f)
+	if got[1].Type != EventRecovered || got[1].Reason != reasonEscalated || got[1].DownEventID != first.ID {
+		t.Fatalf("escalated close %+v", got[1])
+	}
+	if got[2].Type != EventDown || got[2].Severity != SeverityPage || got[2].Check != keyWarn {
+		t.Fatalf("page down %+v", got[2])
+	}
+}

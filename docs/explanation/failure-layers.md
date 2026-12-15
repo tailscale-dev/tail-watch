@@ -75,6 +75,14 @@ send in step 3. Rather than probing twice, tail-watch treats the failed check
 as that probe. The result is `control` when presence shows the node offline
 and `tunnel` otherwise.
 
+### Failed `key-expiry` checks
+
+A `key-expiry` check reads the peer's key expiry and tailscaled status from the
+LocalAPI rather than probing the data plane, so tail-watch sends no supplemental
+disco ping or ICMP echo. When no peer matches the target address, the layer is
+`unrouted`. Otherwise (an expiring or expired key, or an unreadable tailscaled
+status), the layer is `control`.
+
 ### Local targets
 
 A target with `network: local` is not reached through the tailnet, so there is

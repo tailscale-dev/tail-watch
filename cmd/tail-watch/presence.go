@@ -41,6 +41,8 @@ type peerInfo struct {
 	AllowedIPs []netip.Prefix
 	Tags       []string
 	Online     opt.Bool
+	KeyExpiry  time.Time
+	Expired    bool
 }
 
 func (p peerInfo) clone() peerInfo {
@@ -186,12 +188,17 @@ func (p *presence) Route(ip netip.Addr) (peerInfo, bool) {
 // ByName returns the peer whose MagicDNS name, short name, or hostname
 // matches. Full DNS names win over short names, which win over hostnames.
 func (p *presence) ByName(name string) (peerInfo, bool) {
+	info, _, ok := p.byNameWithPrio(name)
+	return info, ok
+}
+
+func (p *presence) byNameWithPrio(name string) (peerInfo, int, bool) {
 	if p == nil {
-		return peerInfo{}, false
+		return peerInfo{}, namePrioNone, false
 	}
 	want := strings.TrimSuffix(strings.TrimSpace(name), ".")
 	if want == "" {
-		return peerInfo{}, false
+		return peerInfo{}, namePrioNone, false
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -209,7 +216,7 @@ func (p *presence) ByName(name string) (peerInfo, bool) {
 		chosen = append(chosen, peer)
 	}
 	if len(chosen) == 0 {
-		return peerInfo{}, false
+		return peerInfo{}, namePrioNone, false
 	}
 	slices.SortFunc(chosen, func(a, b peerInfo) int {
 		if n := strings.Compare(strings.ToLower(a.DNSName), strings.ToLower(b.DNSName)); n != 0 {
@@ -217,7 +224,7 @@ func (p *presence) ByName(name string) (peerInfo, bool) {
 		}
 		return strings.Compare(strings.ToLower(a.HostName), strings.ToLower(b.HostName))
 	})
-	return chosen[0].clone(), true
+	return chosen[0].clone(), bestPrio, true
 }
 
 // Lookup finds the peer an address names: MagicDNS or hostname, a Tailscale
@@ -410,15 +417,24 @@ func (p *presence) seedLocked(st *ipnstate.Status) {
 	p.signalLocked()
 }
 
+// applyPatchLocked folds a PeerChange patch. tailscaled v1.106.4 delivers
+// KeyExpiry changes via full PeersChanged upserts (upsertNodeLocked); the
+// ch.KeyExpiry branch is forward-compatible if patches ever carry it.
 func (p *presence) applyPatchLocked(ch *tailcfg.PeerChange) {
-	if ch == nil || ch.Online == nil {
+	if ch == nil || (ch.Online == nil && ch.KeyExpiry == nil) {
 		return
 	}
 	peer, ok := p.peers[ch.NodeID]
 	if !ok {
 		return
 	}
-	peer.Online = opt.NewBool(*ch.Online)
+	if ch.Online != nil {
+		peer.Online = opt.NewBool(*ch.Online)
+	}
+	if ch.KeyExpiry != nil {
+		peer.KeyExpiry = *ch.KeyExpiry
+		peer.Expired = false
+	}
 	p.peers[ch.NodeID] = peer
 }
 
@@ -519,6 +535,10 @@ func peerFromStatus(ps *ipnstate.PeerStatus) (peerInfo, bool) {
 	if name == "" {
 		name = ps.HostName
 	}
+	var keyExpiry time.Time
+	if ps.KeyExpiry != nil {
+		keyExpiry = *ps.KeyExpiry
+	}
 	return peerInfo{
 		NodeID:     ps.NodeID,
 		StableID:   ps.ID,
@@ -530,6 +550,8 @@ func peerFromStatus(ps *ipnstate.PeerStatus) (peerInfo, bool) {
 		AllowedIPs: prefixSlice(ps.AllowedIPs),
 		Tags:       stringSlice(ps.Tags),
 		Online:     opt.NewBool(ps.Online),
+		KeyExpiry:  keyExpiry,
+		Expired:    ps.Expired,
 	}, true
 }
 
@@ -564,6 +586,8 @@ func peerFromNode(n *tailcfg.Node) (peerInfo, bool) {
 		AllowedIPs: slices.Clone(n.AllowedIPs),
 		Tags:       slices.Clone(n.Tags),
 		Online:     online,
+		KeyExpiry:  n.KeyExpiry,
+		Expired:    n.Expired,
 	}, true
 }
 

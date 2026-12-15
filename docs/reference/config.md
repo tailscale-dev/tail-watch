@@ -187,7 +187,7 @@ Local-only mode changes what the loader accepts:
 
 - A target without `network` defaults to `local` instead of `tailnet`.
 - A target with `network: tailnet` is rejected.
-- A `tsping` check is rejected.
+- `tsping` and `key-expiry` checks are rejected.
 - `ui: true` is rejected, and so is the `--ui` flag.
 - `collector.authorization` is rejected.
 - `collector.setec` is rejected.
@@ -245,7 +245,8 @@ Constraints are checked on each target after defaults and overrides are merged.
 
 Rules enforced across targets:
 
-- `tsping` is invalid when `network` is `local`.
+- `tsping` and `key-expiry` are invalid when `network` is `local`. `key-expiry` also
+  rejects a literal non-Tailscale IP address.
 - An `http:` check's URL host must equal `addr`. Comparison ignores case and a
   trailing dot, and treats equivalent IP forms as equal.
 - `parent` must name a target in the same list, and that target must have
