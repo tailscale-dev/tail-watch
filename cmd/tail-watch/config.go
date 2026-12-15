@@ -612,14 +612,14 @@ func resolveChecks(errs *[]error, loc string, rawChecks []string, t *Target, loc
 			)
 			continue
 		}
-		validateCheckForTarget(errs, loc, j, rawChk, c, t, localOnly, seenChk)
+		validateCheckForTarget(errs, loc, j, c, t, localOnly, seenChk)
 		t.Checks = append(t.Checks, c)
 	}
 	return ok
 }
 
 func validateCheckForTarget(
-	errs *[]error, loc string, j int, _ string, c check, t *Target, localOnly bool, seenChk map[string]string,
+	errs *[]error, loc string, j int, c check, t *Target, localOnly bool, seenChk map[string]string,
 ) {
 	key := probeKey(c)
 	if first, dup := seenChk[key]; dup {

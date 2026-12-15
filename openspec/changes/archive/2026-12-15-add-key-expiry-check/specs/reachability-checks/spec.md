@@ -79,7 +79,7 @@ check severity.
 - **THEN** `key-expiry` fails with an error containing `node key expires` and that
   `KeyExpiry` in RFC3339
 
-#### Scenario: Window in hours is inclusive
+#### Scenario: Key-expiry window in hours is inclusive
 
 - **WHEN** the peer's `KeyExpiry` is exactly 240 hours after the current time
 - **THEN** `key-expiry:240h` passes and `key-expiry:241h` fails
