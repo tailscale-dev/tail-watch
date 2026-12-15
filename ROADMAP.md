@@ -21,9 +21,12 @@ LOE key: `[S]` 1-2 hours, `[M]` half a day to a day, `[L]` multi-day.
 
 Phase 2 of the original design, ordered by value to an operator who already runs it.
 
-- [ ] PagerDuty sink: Events API v2, `dedup_key` set to `target/check` so recoveries
-  auto-resolve. Implemented and tested on branch `pagerduty-sink`; it stays there until a
-  PagerDuty account lets us run the live check (task 7.4 of `add-pagerduty-sink`) [M]
+- [x] PagerDuty sink: Events API v2, `dedup_key` set to `target/check` so recoveries
+  auto-resolve [M]
+- [ ] PagerDuty live check: run `tail-watch notify-test` and a real down and recovery
+  against an Events API v2 integration (`us` and `eu` if the account allows), and record
+  any difference from the archived `add-pagerduty-sink` design. Needs a PagerDuty
+  account [S]
 - [ ] incident.io sink: HTTP alert source, `firing` and `resolved` paired by
   `deduplication_key`. OpenSpec change `add-incidentio-sink` drafted [M]
 - [x] TLS expiry check. Also covers the `*.ts.net`
