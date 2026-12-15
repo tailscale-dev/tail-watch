@@ -60,8 +60,8 @@ outside the config. Never put it in the YAML.
      `queue: memory`, an event still waiting in the group window is lost when
      tail-watch restarts. Use `disk` if an alert must survive a restart.
    - A Teams sink rejects `batch`, `max_batch`, `secret_*`, `headers_env`,
-     `headers_setec` and `mention_on_page`. A route's `mention` is not printed on a card; page
-     severity shows as the red `Attention` headline instead.
+     `headers_setec` and `mention_on_page`. A route's `mention` is not printed
+     on a card; page severity shows as the red `Attention` headline instead.
 2. Validate the file. `check-config` prints each sink's name, type, filters
    and queue mode, never a secret. It does not read the secret variables:
 
