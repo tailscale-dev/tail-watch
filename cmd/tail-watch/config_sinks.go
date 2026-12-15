@@ -21,9 +21,13 @@ const (
 	rankWarn = 1
 	rankPage = 2
 
-	sinkWebhook = "webhook"
-	sinkSlack   = "slack"
-	sinkTeams   = "teams"
+	sinkWebhook   = "webhook"
+	sinkSlack     = "slack"
+	sinkTeams     = "teams"
+	sinkPagerDuty = "pagerduty"
+
+	pagerDutyRegionUS = "us"
+	pagerDutyRegionEU = "eu"
 
 	queueMemory = "memory"
 	queueDisk   = "disk"
@@ -53,7 +57,7 @@ const (
 
 // knownSinkTypes lists every sink type the config accepts.
 func knownSinkTypes() []string {
-	return []string{sinkWebhook, sinkSlack, sinkTeams}
+	return []string{sinkWebhook, sinkSlack, sinkTeams, sinkPagerDuty}
 }
 
 func knownEventTypes() []EventType {
@@ -180,6 +184,8 @@ type SinkConfig struct {
 	MaxBatch      int
 	MentionOnPage string
 	StatusURL     string
+	RoutingKey    secretRef
+	Region        string
 }
 
 // HeartbeatConfig is the dead-man's-switch ping.
@@ -195,27 +201,31 @@ type rawMatch struct {
 }
 
 type rawSink struct {
-	Name          string            `yaml:"name"`
-	Type          string            `yaml:"type"`
-	URLEnv        string            `yaml:"url_env"`
-	URLFile       string            `yaml:"url_file"`
-	URLSetec      string            `yaml:"url_setec"`
-	SecretEnv     string            `yaml:"secret_env"`
-	SecretFile    string            `yaml:"secret_file"`
-	SecretSetec   string            `yaml:"secret_setec"`
-	HeadersEnv    map[string]string `yaml:"headers_env"`
-	HeadersSetec  map[string]string `yaml:"headers_setec"`
-	MinSeverity   string            `yaml:"min_severity"`
-	Events        []string          `yaml:"events"`
-	Match         rawMatch          `yaml:"match"`
-	MaxAge        yamlDuration      `yaml:"max_age"`
-	Queue         string            `yaml:"queue"`
-	QueueSize     *int              `yaml:"queue_size"`
-	Batch         *bool             `yaml:"batch"`
-	GroupWait     yamlDuration      `yaml:"group_wait"`
-	MaxBatch      *int              `yaml:"max_batch"`
-	MentionOnPage string            `yaml:"mention_on_page"`
-	StatusURL     string            `yaml:"status_url"`
+	Name            string            `yaml:"name"`
+	Type            string            `yaml:"type"`
+	URLEnv          string            `yaml:"url_env"`
+	URLFile         string            `yaml:"url_file"`
+	URLSetec        string            `yaml:"url_setec"`
+	SecretEnv       string            `yaml:"secret_env"`
+	SecretFile      string            `yaml:"secret_file"`
+	SecretSetec     string            `yaml:"secret_setec"`
+	HeadersEnv      map[string]string `yaml:"headers_env"`
+	HeadersSetec    map[string]string `yaml:"headers_setec"`
+	MinSeverity     string            `yaml:"min_severity"`
+	Events          []string          `yaml:"events"`
+	Match           rawMatch          `yaml:"match"`
+	MaxAge          yamlDuration      `yaml:"max_age"`
+	Queue           string            `yaml:"queue"`
+	QueueSize       *int              `yaml:"queue_size"`
+	Batch           *bool             `yaml:"batch"`
+	GroupWait       yamlDuration      `yaml:"group_wait"`
+	MaxBatch        *int              `yaml:"max_batch"`
+	MentionOnPage   string            `yaml:"mention_on_page"`
+	StatusURL       string            `yaml:"status_url"`
+	RoutingKeyEnv   string            `yaml:"routing_key_env"`
+	RoutingKeyFile  string            `yaml:"routing_key_file"`
+	RoutingKeySetec string            `yaml:"routing_key_setec"`
+	Region          string            `yaml:"region"`
 }
 
 type rawHeartbeat struct {
@@ -262,6 +272,8 @@ func resolveSink(errs *[]error, i int, rs rawSink, stateDir string, seen map[str
 		MaxBatch:      defaultMaxBatch,
 		MentionOnPage: rs.MentionOnPage,
 		StatusURL:     rs.StatusURL,
+		RoutingKey:    secretRef{Env: rs.RoutingKeyEnv, File: rs.RoutingKeyFile, Setec: rs.RoutingKeySetec, src: nil},
+		Region:        "",
 	}
 	switch {
 	case rs.Name == "":
@@ -278,9 +290,14 @@ func resolveSink(errs *[]error, i int, rs rawSink, stateDir string, seen map[str
 		}
 	}
 	if !slices.Contains(knownSinkTypes(), rs.Type) {
-		fail("type", "type %q must be webhook, slack or teams", rs.Type)
+		fail("type", "type %q must be webhook, slack, teams or pagerduty", rs.Type)
 	}
-	if secretSourceCount(rs.URLEnv, rs.URLFile, rs.URLSetec) != 1 {
+	if rs.Type == sinkPagerDuty {
+		if secretSourceCount(rs.RoutingKeyEnv, rs.RoutingKeyFile, rs.RoutingKeySetec) != 1 {
+			fail("routing_key", "exactly one of routing_key_env, routing_key_file or routing_key_setec is required%s",
+				setSourcesNote("routing_key", rs.RoutingKeyEnv, rs.RoutingKeyFile, rs.RoutingKeySetec))
+		}
+	} else if secretSourceCount(rs.URLEnv, rs.URLFile, rs.URLSetec) != 1 {
 		fail("url", "exactly one of url_env, url_file or url_setec is required%s",
 			setSourcesNote("url", rs.URLEnv, rs.URLFile, rs.URLSetec))
 	}
@@ -290,30 +307,38 @@ func resolveSink(errs *[]error, i int, rs rawSink, stateDir string, seen map[str
 	}
 	s.Headers = resolveHeaders(fail, rs.HeadersEnv, rs.HeadersSetec)
 	resolveSinkTypeKeys(fail, rs)
+	resolvePagerDutyRegion(fail, rs, &s)
 	resolveSinkFilters(fail, rs, &s)
 	resolveSinkLimits(errs, fail, loc, rs, &s, stateDir)
 	return s
 }
 
+// presentKey is one config key and whether the file set it.
+type presentKey struct {
+	key string
+	set bool
+}
+
+func rejectSetKeys(fail func(key, format string, args ...any), typ string, keys []presentKey) {
+	for _, k := range keys {
+		if k.set {
+			fail(k.key, "%s is not valid for a %s sink", k.key, typ)
+		}
+	}
+}
+
 func resolveSinkTypeKeys(fail func(key, format string, args ...any), rs rawSink) {
 	switch rs.Type {
 	case sinkSlack, sinkTeams:
-		for _, k := range []struct {
-			key string
-			set bool
-		}{
-			{"batch", rs.Batch != nil},
-			{"max_batch", rs.MaxBatch != nil},
-			{"secret_env", rs.SecretEnv != ""},
-			{"secret_file", rs.SecretFile != ""},
-			{"secret_setec", rs.SecretSetec != ""},
-			{"headers_env", len(rs.HeadersEnv) > 0},
-			{"headers_setec", len(rs.HeadersSetec) > 0},
-		} {
-			if k.set {
-				fail(k.key, "%s is not valid for a %s sink", k.key, rs.Type)
-			}
-		}
+		rejectSetKeys(fail, rs.Type, []presentKey{
+			{key: "batch", set: rs.Batch != nil},
+			{key: "max_batch", set: rs.MaxBatch != nil},
+			{key: "secret_env", set: rs.SecretEnv != ""},
+			{key: "secret_file", set: rs.SecretFile != ""},
+			{key: "secret_setec", set: rs.SecretSetec != ""},
+			{key: "headers_env", set: len(rs.HeadersEnv) > 0},
+			{key: "headers_setec", set: len(rs.HeadersSetec) > 0},
+		})
 		if rs.Type == sinkTeams && rs.MentionOnPage != "" {
 			fail("mention_on_page", "mention_on_page is not valid for a teams sink")
 		}
@@ -324,6 +349,46 @@ func resolveSinkTypeKeys(fail func(key, format string, args ...any), rs rawSink)
 		if rs.StatusURL != "" {
 			fail("status_url", "status_url is only valid for a slack sink")
 		}
+	case sinkPagerDuty:
+		rejectSetKeys(fail, rs.Type, []presentKey{
+			{key: "url_env", set: rs.URLEnv != ""},
+			{key: "url_file", set: rs.URLFile != ""},
+			{key: "url_setec", set: rs.URLSetec != ""},
+			{key: "secret_env", set: rs.SecretEnv != ""},
+			{key: "secret_file", set: rs.SecretFile != ""},
+			{key: "secret_setec", set: rs.SecretSetec != ""},
+			{key: "headers_env", set: len(rs.HeadersEnv) > 0},
+			{key: "headers_setec", set: len(rs.HeadersSetec) > 0},
+			{key: "batch", set: rs.Batch != nil},
+			{key: "max_batch", set: rs.MaxBatch != nil},
+			{key: "group_wait", set: rs.GroupWait.set},
+			{key: "mention_on_page", set: rs.MentionOnPage != ""},
+		})
+	}
+	if rs.Type == sinkPagerDuty {
+		return
+	}
+	rejectSetKeys(fail, rs.Type, []presentKey{
+		{key: "routing_key_env", set: rs.RoutingKeyEnv != ""},
+		{key: "routing_key_file", set: rs.RoutingKeyFile != ""},
+		{key: "routing_key_setec", set: rs.RoutingKeySetec != ""},
+		{key: "region", set: rs.Region != ""},
+	})
+}
+
+func resolvePagerDutyRegion(fail func(key, format string, args ...any), rs rawSink, s *SinkConfig) {
+	if rs.Type != sinkPagerDuty {
+		return
+	}
+	region := rs.Region
+	if region == "" {
+		region = pagerDutyRegionUS
+	}
+	switch region {
+	case pagerDutyRegionUS, pagerDutyRegionEU:
+		s.Region = region
+	default:
+		fail("region", "region %q must be us or eu", rs.Region)
 	}
 }
 
@@ -382,6 +447,17 @@ func resolveSinkFilters(fail func(key, format string, args ...any), rs rawSink, 
 	for _, g := range rs.Match.Targets {
 		if _, err := path.Match(g, "x"); err != nil {
 			fail("match.targets", "invalid glob %q", g)
+		}
+	}
+	if s.Type != sinkPagerDuty {
+		return
+	}
+	if len(rs.Events) == 0 {
+		s.Events = []EventType{EventDown, EventRecovered}
+	}
+	for _, e := range s.Events {
+		if e != EventDown && e != EventRecovered {
+			fail("events", "%s is not valid for a pagerduty sink", e)
 		}
 	}
 }
@@ -445,7 +521,7 @@ func resolveHeartbeat(errs *[]error, rh *rawHeartbeat) *HeartbeatConfig {
 	return hb
 }
 
-// bindSecrets attaches src to every URL, HMAC secret, header and heartbeat
+// bindSecrets attaches src to every URL, HMAC secret, routing key, header and heartbeat
 // ref. Env and file refs ignore src. Header map entries are copied because
 // ranging a map yields values, not references.
 func (c *Config) bindSecrets(src secretSource) {
@@ -455,6 +531,7 @@ func (c *Config) bindSecrets(src secretSource) {
 	for i := range c.Sinks {
 		c.Sinks[i].URL.src = src
 		c.Sinks[i].Secret.src = src
+		c.Sinks[i].RoutingKey.src = src
 		for name, ref := range c.Sinks[i].Headers {
 			ref.src = src
 			c.Sinks[i].Headers[name] = ref
@@ -489,13 +566,18 @@ func (s SinkConfig) messageSink() bool {
 
 // groupsMessages reports whether the sink folds events inside group_wait into
 // one request: message sinks always do, a webhook does when batching.
+// A PagerDuty sink sends one event per request even when batch is set.
 func (s SinkConfig) groupsMessages() bool {
-	return s.messageSink() || s.Batch
+	return s.messageSink() || (s.Batch && s.Type != sinkPagerDuty)
 }
 
 func (s SinkConfig) checkSecrets() error {
 	var errs []error
-	if _, err := s.URL.resolve(); err != nil {
+	if s.Type == sinkPagerDuty {
+		if _, err := s.RoutingKey.resolve(); err != nil {
+			errs = append(errs, fmt.Errorf("sink %s: routing key: %w", s.Name, err))
+		}
+	} else if _, err := s.URL.resolve(); err != nil {
 		errs = append(errs, fmt.Errorf("sink %s: url: %w", s.Name, err))
 	}
 	if s.Secret.isSet() {
@@ -752,6 +834,9 @@ func describeSink(s SinkConfig) string {
 	}
 	if s.URL.Setec != "" {
 		line += " url=setec:" + s.URL.Setec
+	}
+	if s.RoutingKey.Setec != "" {
+		line += " routing_key=setec:" + s.RoutingKey.Setec
 	}
 	return line
 }

@@ -76,18 +76,27 @@ modified.
 ### D2. Config
 
 `sinkPagerDuty = "pagerduty"`. `rawSink` gains `RoutingKeyEnv`
-(`routing_key_env`), `RoutingKeyFile` (`routing_key_file`) and `Region`
-(`region`). `SinkConfig` gains `RoutingKey secretRef` and `Region string`.
+(`routing_key_env`), `RoutingKeyFile` (`routing_key_file`), `RoutingKeySetec`
+(`routing_key_setec`) and `Region` (`region`). `SinkConfig` gains
+`RoutingKey secretRef` and `Region string`.
 
 - The type switch accepts it, and the unknown-type error becomes `must be
   webhook, slack, teams or pagerduty`.
-- The "exactly one of `url_env` or `url_file`" check moves behind `Type !=
-  pagerduty`. For `pagerduty` the check is exactly one of `routing_key_env` or
-  `routing_key_file`, and `url_env` / `url_file` are rejected. For the other
-  three types, `routing_key_*` and `region` are rejected.
-- `resolveSinkTypeKeys` rejects `secret_env`, `secret_file`, `headers_env`,
-  `batch`, `max_batch`, `group_wait` and `mention_on_page` for PagerDuty. This
-  is the Teams rejection list plus `group_wait`: PagerDuty sends one event per
+- The "exactly one of `url_env`, `url_file` or `url_setec`" check moves behind
+  `Type != pagerduty`. For `pagerduty` the check is exactly one of
+  `routing_key_env`, `routing_key_file` or `routing_key_setec`, through the
+  same `secretSourceCount` and `setSourcesNote` helpers, and every `url_*` key
+  is rejected. For the other three types, `routing_key_*` and `region` are
+  rejected.
+- `routing_key_setec` exists because `setec-secrets` requires a `*_setec` form
+  for every secret key that has `*_env` and `*_file` forms. The setec code reads
+  a sink's secrets from one list, `SinkConfig.secretRefs()`, which names the
+  routing key; `bindSecrets` binds the same fields, and `setecKeysOnSink` adds
+  `routing_key_setec` so local-only mode rejects it. `describeSink` prints
+  `routing_key=setec:<name>`.
+- `resolveSinkTypeKeys` rejects `secret_*`, `headers_*`, `batch`, `max_batch`,
+  `group_wait` and `mention_on_page` for PagerDuty. This is the Teams
+  rejection list plus `group_wait`: PagerDuty sends one event per
   request, so a grouping window means nothing. `status_url` stays valid and
   becomes a `links` entry.
 - `region` is `us` (default) or `eu`; anything else fails. A fixed pair
@@ -150,7 +159,9 @@ The sink does not implement `mentionRenderer`, and `groupsMessages` and
 match `[A-Za-z0-9._-]`; a check string can be long (an `http:` check with a
 URL and status list) and PagerDuty caps `dedup_key` at 255 characters. When
 the string is longer, the check part becomes the first 16 hex characters of
-its SHA-256. Both `trigger` and `resolve` run the same function, and a
+its SHA-256. Target names have no length limit, so when `<target>/<16 hex>`
+is still too long the key becomes the 64-character SHA-256 hex of the whole
+`<target>/<check>`. Both `trigger` and `resolve` run the same function, and a
 recovered event keeps the check its down tripped (`newRecoveredEvent` copies
 `down.Check`), so the keys match without extra state.
 
@@ -179,9 +190,10 @@ allow-list (D2) turns that into a config error rather than a silent skip.
 A `test` event cannot be a no-op: the point is to prove the key reaches a real
 integration. The PagerDuty sink renders a `test` event as a `trigger` with
 `severity: info`, `dedup_key` `tail-watch-test/<collector name>` and a
-summary that says it is a tail-watch test. `Send` recognizes the
-`tail-watch-test/` prefix, posts the trigger and, on `2xx`, posts a `resolve`
-with the same key. A non-`2xx` trigger result is returned as is and no resolve
+summary that says it is a tail-watch test. `Send` recognizes the exact key
+`tail-watch-test/<collector name>`, not the prefix, so a real target named
+`tail-watch-test` is never resolved by mistake. It posts the trigger and, on
+`2xx`, posts a `resolve` with the same key. A non-`2xx` trigger result is returned as is and no resolve
 is sent. A failed resolve returns its result with an `Err` that names the
 resolve and the key, so the operator can close the alert by hand.
 
@@ -199,6 +211,10 @@ Events API trigger path the sink uses in production. A `400` for a bad
 `severity` or `dedup_key` would pass the test and fail in an outage.
 
 ### D6. Tests
+
+`notifyTestDeps` gains a `newSink` field, nil by default, so a `notify-test`
+test can point the PagerDuty sink at an `httptest.Server`. Production code
+never sets it; `live_teams_test.go` and `teams_test.go` pass it through.
 
 Golden files in `cmd/tail-watch/testdata/pagerduty/`, regenerated with
 `go test ./cmd/tail-watch -run 'TestPagerDutyGolden' -update`. Cases: down at
@@ -240,6 +256,13 @@ without the key.
 - [The routing key leaks] → Never rendered, injected at send time, absent from
   the state file, logs and errors (tested). The `*_env` variable still holds
   it in the process environment, as for every other secret.
+- [Archive order with `add-incidentio-sink`] → Both changes MODIFY the
+  `notification-delivery` "Secret handling" requirement, and `openspec
+  archive` replaces the whole requirement block with the delta. It refuses a
+  delta that drops a scenario, but a sentence it drops is lost without a
+  warning. Whichever change archives second rebuilds its delta from the
+  archived spec first. This delta was rebuilt from the text the setec change
+  archived.
 - [Rollback of the binary] → An old binary rejects `type: pagerduty` at load.
   Remove the sink before rolling back. Adding the sink is opt-in, so existing
   configs are unaffected.
@@ -248,7 +271,8 @@ without the key.
 
 1. Ship the sink. Existing configs load as before.
 2. An operator creates an Events API v2 integration on a PagerDuty service,
-   stores its integration key in `routing_key_env` or `routing_key_file`, adds
+   stores its integration key in `routing_key_env`, `routing_key_file` or
+   `routing_key_setec`, adds
    `type: pagerduty`, and runs `notify-test`.
 3. Rollback of the config is deleting that sink. Rollback of the binary
    requires that deletion first. Open PagerDuty alerts from before the

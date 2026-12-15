@@ -26,10 +26,12 @@ type notifyTestDeps struct {
 	identity func(ctx context.Context) (CollectorInfo, error)
 	env      netEnv
 	clock    tstime.Clock
+	// newSink builds the sink under test. Nil uses newSinkWithEnv.
+	newSink func(SinkConfig, CollectorInfo, netEnv) (sink, error)
 }
 
 func runNotifyTest(args []string, stdout, stderr io.Writer) int {
-	return runNotifyTestWith(args, stdout, stderr, notifyTestDeps{identity: nil, env: nil, clock: nil})
+	return runNotifyTestWith(args, stdout, stderr, notifyTestDeps{identity: nil, env: nil, clock: nil, newSink: nil})
 }
 
 // runNotifyTestWith sends one test event through each selected sink's real
@@ -193,7 +195,11 @@ func sendTest(ctx context.Context, sc SinkConfig, col CollectorInfo, ev Event, d
 	if err := sc.checkSecrets(); err != nil {
 		return fmt.Sprintf("%s error: %v", prefix, err), false
 	}
-	s, err := newSinkWithEnv(sc, col, deps.env)
+	makeSink := deps.newSink
+	if makeSink == nil {
+		makeSink = newSinkWithEnv
+	}
+	s, err := makeSink(sc, col, deps.env)
 	if err != nil {
 		return fmt.Sprintf("%s error: %v", prefix, err), false
 	}

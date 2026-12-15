@@ -785,6 +785,7 @@ sinks:
     url_setec: hook/url
     secret_setec: hook/secret
     headers_setec: {Authorization: hook/auth}
+  - {name: pd, type: pagerduty, routing_key_setec: pd/key}
 heartbeat:
   url_setec: hb/url
 `))
@@ -793,6 +794,7 @@ heartbeat:
 		}
 		for _, want := range []string{
 			"sinks[0].url_setec", "sinks[0].secret_setec", "sinks[0].headers_setec",
+			"sinks[1].routing_key_setec", "sink pd",
 			"heartbeat.url_setec", "sink ops", "unavailable in local-only mode",
 		} {
 			if !strings.Contains(err.Error(), want) {

@@ -220,6 +220,7 @@ func TestSinkGroupsMessages(t *testing.T) {
 		{sinkTeams, false, true, true},
 		{sinkWebhook, true, false, true},
 		{sinkWebhook, false, false, false},
+		{sinkPagerDuty, true, false, false},
 	}
 	for _, tc := range tests {
 		sc := testSink("s")
@@ -242,7 +243,7 @@ func TestNotifyTestTeamsSink(t *testing.T) {
 		[]string{"--config", path},
 		&out,
 		&errOut,
-		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil},
+		notifyTestDeps{identity: staticIdentity, env: nil, clock: nil, newSink: nil},
 	)
 	if code != 0 || !strings.Contains(out.String(), "ops-teams teams 200") {
 		t.Fatalf("exit %d\n%s\n%s", code, out.String(), errOut.String())

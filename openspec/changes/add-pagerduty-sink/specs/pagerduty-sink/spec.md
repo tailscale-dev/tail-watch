@@ -10,12 +10,15 @@ severity mapping, and the same delivery policy as the other sinks.
 
 ### Requirement: PagerDuty sink configuration
 
-A sink with `type: pagerduty` SHALL require exactly one of `routing_key_env`
-or `routing_key_file` naming the Events API v2 integration key, and SHALL
-accept `region` (`us` or `eu`, default `us`), `status_url`, `events`, and the
-shared routing and queue keys. It SHALL NOT accept `url_env`, `url_file`,
-`secret_env`, `secret_file`, `headers_env`, `batch`, `max_batch`,
-`group_wait` or `mention_on_page`. `events`, when set, SHALL list only
+A sink with `type: pagerduty` SHALL require exactly one of `routing_key_env`,
+`routing_key_file` or `routing_key_setec` naming the Events API v2
+integration key, and SHALL accept `region` (`us` or `eu`, default `us`),
+`status_url`, `events`, and the shared routing and queue keys. It SHALL NOT
+accept `url_env`, `url_file`, `url_setec`, `secret_env`, `secret_file`,
+`secret_setec`, `headers_env`, `headers_setec`, `batch`, `max_batch`,
+`group_wait` or `mention_on_page`, and the other sink types SHALL NOT accept
+`routing_key_env`, `routing_key_file`, `routing_key_setec` or `region`.
+`events`, when set, SHALL list only
 `target.down` and `target.recovered`; when unset it SHALL default to those
 two.
 
@@ -24,10 +27,34 @@ two.
 - **WHEN** a PagerDuty sink sets both `routing_key_env` and `routing_key_file`
 - **THEN** config loading fails with an error naming the sink
 
+#### Scenario: Env and setec key sources
+
+- **WHEN** a PagerDuty sink sets both `routing_key_env` and `routing_key_setec`
+- **THEN** config loading fails with an error naming the sink and both keys
+
 #### Scenario: No key source
 
-- **WHEN** a PagerDuty sink sets neither `routing_key_env` nor `routing_key_file`
+- **WHEN** a PagerDuty sink sets none of `routing_key_env`, `routing_key_file`
+  and `routing_key_setec`
 - **THEN** config loading fails with an error naming the sink
+
+#### Scenario: Key from setec
+
+- **WHEN** a PagerDuty sink sets `routing_key_setec: prod/pd/key` and the setec
+  server holds that secret
+- **THEN** each request's `routing_key` is the secret's value, `check-config`
+  prints `routing_key=setec:prod/pd/key`, and neither prints the value
+
+#### Scenario: Setec key in local-only mode
+
+- **WHEN** `collector.local_only` is `true` and a PagerDuty sink sets
+  `routing_key_setec`
+- **THEN** config loading fails naming `routing_key_setec` and the sink
+
+#### Scenario: Routing key on another sink
+
+- **WHEN** a webhook sink sets `routing_key_setec`
+- **THEN** config loading fails with an error naming the sink and key
 
 #### Scenario: Webhook URL on PagerDuty
 
@@ -89,20 +116,45 @@ NOT follow redirects. Each request SHALL time out after 10s.
 The `dedup_key` of every request for a target and check SHALL be
 `<target name>/<check>`. When that string is longer than 255 bytes, the check
 part SHALL be replaced by the first 16 hex characters of the SHA-256 of the
-check, so the key stays stable and under the PagerDuty limit. A `trigger` and
+check. When the result is still longer than 255 bytes, the whole `dedup_key`
+SHALL be the 64 hex characters of the SHA-256 of `<target name>/<check>`. The
+key thus stays stable and under the PagerDuty limit. A `trigger` and
 the `resolve` for the same incident SHALL carry the same `dedup_key`,
-including a `resolve` with `reason: removed`.
+including a `resolve` with `reason: removed` or `reason: escalated`.
 
 #### Scenario: Long check
 
-- **WHEN** the check string makes `<target>/<check>` longer than 255 bytes
+- **WHEN** the check string makes `<target>/<check>` longer than 255 bytes,
+  and `<target>/` plus 16 hex characters fits in 255 bytes
 - **THEN** the `dedup_key` is `<target>/` followed by 16 hex characters, and
   the recovery for the same check carries the same value
+
+#### Scenario: Long target name
+
+- **WHEN** the target name alone makes `<target>/` plus 16 hex characters
+  longer than 255 bytes
+- **THEN** the `dedup_key` is the 64 hex characters of the SHA-256 of
+  `<target>/<check>`, and the recovery carries the same value
 
 #### Scenario: Target removed
 
 - **WHEN** a configured target with an open incident is deleted from config
 - **THEN** the sink sends a `resolve` with the dedup key of its down
+
+#### Scenario: Escalation
+
+- **WHEN** a target's warn incident on `tls:443|14d|warn` escalates to a page
+  on `tls:443|3d|page`
+- **THEN** the sink sends a `resolve` with `dedup_key`
+  `<target>/tls:443|14d|warn`, then a `trigger` with `dedup_key`
+  `<target>/tls:443|3d|page` and severity `critical`
+
+#### Scenario: Escalation on the same check
+
+- **WHEN** a warn incident escalates to a page on the same check, because its
+  port closed
+- **THEN** the sink sends the `resolve` before the `trigger`, both with that
+  check's `dedup_key`, so PagerDuty opens a new alert at `critical`
 
 ### Requirement: Severity and details
 
@@ -115,7 +167,8 @@ SHALL include the address, parent, path kind, latency, error, down-since time,
 failure count, dependents, event id and collector name when the event has
 them. When `status_url` is set, `links` SHALL contain one entry whose `href` is
 `<status_url>/#<target>`, with trailing slashes trimmed from `status_url`. An
-error longer than 300 bytes SHALL be cut to 300 bytes and followed by `…`.
+error longer than 300 bytes SHALL be cut to at most 300 bytes, on a UTF-8
+character boundary, and followed by `…`.
 
 #### Scenario: Page severity
 
@@ -141,7 +194,8 @@ error longer than 300 bytes SHALL be cut to 300 bytes and followed by `…`.
 #### Scenario: Long error
 
 - **WHEN** the error is longer than 300 bytes
-- **THEN** `custom_details.error` is the first 300 bytes followed by `…`
+- **THEN** `custom_details.error` is at most the first 300 bytes, ending on a
+  character boundary, followed by `…`
 
 ### Requirement: Routing key stays out of queues
 

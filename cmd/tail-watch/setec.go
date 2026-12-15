@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -246,10 +247,7 @@ func setecUsers(cfg *Config, secret string) string {
 }
 
 func sinkNamesSetec(s SinkConfig, secret string) bool {
-	if s.URL.Setec == secret || s.Secret.Setec == secret {
-		return true
-	}
-	for _, ref := range s.Headers {
+	for _, ref := range s.secretRefs() {
 		if ref.Setec == secret {
 			return true
 		}
@@ -292,9 +290,7 @@ func setecSecretNames(cfg *Config) []string {
 		}
 	}
 	for _, sink := range cfg.Sinks {
-		add(sink.URL)
-		add(sink.Secret)
-		for _, ref := range sink.Headers {
+		for _, ref := range sink.secretRefs() {
 			add(ref)
 		}
 	}
@@ -306,15 +302,18 @@ func setecSecretNames(cfg *Config) []string {
 }
 
 func sinkUsesSetec(s SinkConfig) bool {
-	if s.URL.Setec != "" || s.Secret.Setec != "" {
-		return true
-	}
-	for _, ref := range s.Headers {
+	for _, ref := range s.secretRefs() {
 		if ref.Setec != "" {
 			return true
 		}
 	}
 	return false
+}
+
+// secretRefs lists every secret the sink can name. bindSecrets must bind the
+// same fields.
+func (s SinkConfig) secretRefs() []secretRef {
+	return slices.AppendSeq([]secretRef{s.URL, s.Secret, s.RoutingKey}, maps.Values(s.Headers))
 }
 
 // resolveSetec validates collector.setec. An empty section is absent.
@@ -376,6 +375,9 @@ func setecKeysOnSink(s rawSink) []string {
 	}
 	if s.SecretSetec != "" {
 		keys = append(keys, "secret_setec")
+	}
+	if s.RoutingKeySetec != "" {
+		keys = append(keys, "routing_key_setec")
 	}
 	if len(s.HeadersSetec) > 0 {
 		keys = append(keys, "headers_setec")

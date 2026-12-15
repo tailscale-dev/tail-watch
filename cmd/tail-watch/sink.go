@@ -37,6 +37,8 @@ func newSinkWithEnv(sc SinkConfig, col CollectorInfo, env netEnv) (sink, error) 
 		return newSlackSink(sc, col, client), nil
 	case sinkTeams:
 		return newTeamsSink(sc, col, client), nil
+	case sinkPagerDuty:
+		return newPagerDutySink(sc, col, client), nil
 	default:
 		return nil, fmt.Errorf("sink %s: unknown type %q", sc.Name, sc.Type)
 	}

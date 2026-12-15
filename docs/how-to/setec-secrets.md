@@ -86,11 +86,13 @@ heartbeat:
 ```
 
 Slack and Teams accept `url_setec` only. `secret_setec` and `headers_setec`
-are webhook keys. A header name cannot be in both `headers_env` and
+are webhook keys. A PagerDuty sink has no URL and takes its integration key
+from `routing_key_setec`. A header name cannot be in both `headers_env` and
 `headers_setec`.
 
 `check-config` checks the shape and does not contact the server. On success
-a setec URL is printed as `url=setec:<name>`, never the value:
+a setec URL is printed as `url=setec:<name>` and a setec routing key as
+`routing_key=setec:<name>`, never the value:
 
 ```bash
 tail-watch check-config --config /etc/tail-watch/tail-watch.yaml

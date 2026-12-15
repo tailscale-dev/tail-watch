@@ -10,8 +10,9 @@ The sink keys mentioned here are in the
 [configuration reference](../reference/config.md). The metrics are in the
 [metrics reference](../reference/metrics.md), and the fields on the wire are
 in the [payload reference](../reference/payload.md). Setup instructions are in
-the [webhook](../how-to/webhook-sink.md), [Slack](../how-to/slack-sink.md) and
-[Teams](../how-to/teams-sink.md) guides.
+the [webhook](../how-to/webhook-sink.md), [Slack](../how-to/slack-sink.md),
+[Teams](../how-to/teams-sink.md) and [PagerDuty](../how-to/pagerduty-sink.md)
+guides.
 
 ## Events and incidents
 
@@ -23,7 +24,9 @@ An incident is the memory that pairs a recovery with the down it resolves. It
 records the tripping check, the severity, the start time and the id of the
 `target.down` event. A recovery carries that id as `down_event_id`, which lets
 a receiver close the exact alert it opened, for example an incident in a paging tool,
-instead of guessing by target name.
+instead of guessing by target name. A PagerDuty sink resolves with the same
+`dedup_key` (`<target>/<check>`), not `down_event_id`. See
+[Send alerts to PagerDuty](../how-to/pagerduty-sink.md).
 
 There is at most one open incident per target. If a target fails again while
 its recovery is still being delivered, a new incident opens with a new id

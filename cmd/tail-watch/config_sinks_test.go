@@ -131,7 +131,67 @@ func TestSinkValidation(t *testing.T) {
 		{"reserved incidents", "sinks:\n  - {name: incidents, type: slack, url_env: U}", "reserved"},
 		{"reserved intake", "sinks:\n  - {name: intake, type: slack, url_env: U}", "reserved"},
 		{"reserved state", "sinks:\n  - {name: state, type: slack, url_env: U}", "reserved"},
-		{"unknown type", "sinks:\n  - {name: a, type: pagerduty, url_env: U}", "must be webhook, slack or teams"},
+		{"unknown type", "sinks:\n  - {name: a, type: nope, url_env: U}", "must be webhook, slack, teams or pagerduty"},
+		{
+			"pagerduty both keys",
+			"sinks:\n  - {name: a, type: pagerduty, routing_key_env: K, routing_key_file: /f}",
+			"exactly one of routing_key_env, routing_key_file or routing_key_setec",
+		},
+		{
+			"pagerduty no key",
+			"sinks:\n  - {name: a, type: pagerduty}",
+			"exactly one of routing_key_env, routing_key_file or routing_key_setec",
+		},
+		{
+			"pagerduty url",
+			"sinks:\n  - {name: a, type: pagerduty, routing_key_env: K, url_env: U}",
+			"url_env is not valid for a pagerduty sink",
+		},
+		{
+			"webhook routing key",
+			"sinks:\n  - {name: a, type: webhook, url_env: U, routing_key_env: K}",
+			"routing_key_env is not valid for a webhook sink",
+		},
+		{
+			"webhook region",
+			"sinks:\n  - {name: a, type: webhook, url_env: U, region: us}",
+			"region is not valid for a webhook sink",
+		},
+		{
+			"pagerduty group_wait",
+			"sinks:\n  - {name: a, type: pagerduty, routing_key_env: K, group_wait: 10s}",
+			"group_wait is not valid for a pagerduty sink",
+		},
+		{
+			"pagerduty region",
+			"sinks:\n  - {name: a, type: pagerduty, routing_key_env: K, region: apac}",
+			"region \"apac\" must be us or eu",
+		},
+		{
+			"pagerduty flapping",
+			"sinks:\n  - {name: a, type: pagerduty, routing_key_env: K, events: [target.flapping]}",
+			"target.flapping is not valid for a pagerduty sink",
+		},
+		{
+			"pagerduty started",
+			"sinks:\n  - {name: a, type: pagerduty, routing_key_env: K, events: [target.down, collector.started]}",
+			"collector.started is not valid for a pagerduty sink",
+		},
+		{
+			"pagerduty two keys name them",
+			"sinks:\n  - {name: a, type: pagerduty, routing_key_env: K, routing_key_setec: s}",
+			"routing_key_env and routing_key_setec are set",
+		},
+		{
+			"webhook routing_key_setec",
+			"sinks:\n  - {name: a, type: webhook, url_env: U, routing_key_setec: s}",
+			"routing_key_setec is not valid for a webhook sink",
+		},
+		{
+			"pagerduty url_setec",
+			"sinks:\n  - {name: a, type: pagerduty, routing_key_env: K, url_setec: s}",
+			"url_setec is not valid for a pagerduty sink",
+		},
 		{"no url", "sinks:\n  - {name: a, type: slack}", "exactly one of url_env, url_file or url_setec"},
 		{
 			"two urls",
@@ -238,7 +298,7 @@ sinks:
 	if err == nil {
 		t.Fatal("expected errors")
 	}
-	for _, want := range []string{"reserved", "must be webhook, slack or teams", "queue_size must be positive"} {
+	for _, want := range []string{"reserved", "must be webhook, slack, teams or pagerduty", "queue_size must be positive"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing %q in %v", want, err)
 		}
@@ -412,6 +472,111 @@ func TestSecretRefResolve(t *testing.T) {
 	}
 }
 
+func TestPagerDutySinkValid(t *testing.T) {
+	t.Parallel()
+	cfg, err := parseConfig([]byte(sinkBase + `
+sinks:
+  - name: ops-pagerduty
+    type: pagerduty
+    routing_key_env: PD_ROUTING_KEY
+    status_url: https://monitor.example.ts.net:9109
+    queue: disk
+    max_age: 24h
+  - name: ops-file
+    type: pagerduty
+    routing_key_file: /run/pd-key
+    region: eu
+    events: [target.down]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	us := cfg.Sinks[0]
+	if us.Type != sinkPagerDuty || us.Region != pagerDutyRegionUS || us.RoutingKey.Env != "PD_ROUTING_KEY" ||
+		us.RoutingKey.File != "" || us.URL.isSet() || us.StatusURL == "" || us.Queue != queueDisk ||
+		len(us.Events) != 2 || us.Events[0] != EventDown || us.Events[1] != EventRecovered {
+		t.Fatalf("us sink: %+v", us)
+	}
+	eu := cfg.Sinks[1]
+	if eu.Region != pagerDutyRegionEU || eu.RoutingKey.File != "/run/pd-key" || eu.RoutingKey.Env != "" ||
+		len(eu.Events) != 1 || eu.Events[0] != EventDown {
+		t.Fatalf("eu sink: %+v", eu)
+	}
+}
+
+func TestPagerDutyDefaultEventsFilter(t *testing.T) {
+	t.Parallel()
+	cfg, err := parseConfig([]byte(sinkBase + `
+sinks:
+  - {name: ops-pagerduty, type: pagerduty, routing_key_env: PD_ROUTING_KEY}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := cfg.Sinks[0]
+	tr := goldenTransition()
+	down := newDownEvent("evt_D", goldenCollector(), tr)
+	inc := &incident{
+		ID: down.ID, Status: incidentOpen, Target: targetDefOf(nasTarget()), Down: down,
+		DownSince: tr.At, Recovery: nil, Sinks: nil,
+	}
+	recovered := newRecoveredEvent("evt_R", goldenCollector(), inc, tr.At, nil, "")
+	if !s.accepts(down, nil) || !s.accepts(recovered, nil) {
+		t.Fatal("down and recovered must be delivered")
+	}
+	flap := newFlappingEvent("evt_F", goldenCollector(), tr)
+	started := newStartedEvent("evt_S", goldenCollector(), tr.At)
+	if s.accepts(flap, nil) || s.accepts(started, nil) {
+		t.Fatal("flapping and collector.started must be filtered")
+	}
+	if _, reason := s.explain(flap, nil); reason != "events" {
+		t.Fatalf("flapping reason %q", reason)
+	}
+}
+
+func TestPagerDutyCheckSecrets(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	emptyPath := filepath.Join(dir, "empty")
+	if err := os.WriteFile(emptyPath, []byte(" \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goodPath := filepath.Join(dir, "key")
+	if err := os.WriteFile(goodPath, []byte("key-one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := testSink("ops-pagerduty")
+	base.Type = sinkPagerDuty
+
+	unset := base
+	unset.RoutingKey = secretRef{Env: "TW_PD_KEY_UNSET_FOR_TEST", File: "", Setec: "", src: nil}
+	err := unset.checkSecrets()
+	if err == nil || !strings.Contains(err.Error(), "ops-pagerduty") ||
+		!strings.Contains(err.Error(), "TW_PD_KEY_UNSET_FOR_TEST") {
+		t.Fatalf("unset: %v", err)
+	}
+	if strings.Contains(err.Error(), "key-one") {
+		t.Fatalf("unset error names a value: %v", err)
+	}
+
+	empty := base
+	empty.RoutingKey = secretRef{Env: "", File: emptyPath, Setec: "", src: nil}
+	err = empty.checkSecrets()
+	if err == nil || !strings.Contains(err.Error(), "ops-pagerduty") || !strings.Contains(err.Error(), "empty") {
+		t.Fatalf("empty file: %v", err)
+	}
+
+	good := base
+	good.RoutingKey = secretRef{Env: "", File: goodPath, Setec: "", src: nil}
+	if err = good.checkSecrets(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := good.RoutingKey.resolve()
+	if err != nil || got != "key-one" {
+		t.Fatalf("resolve %q, %v", got, err)
+	}
+}
+
 func TestResolveSecretsNamesSinkAndVariable(t *testing.T) {
 	t.Parallel()
 	cfg, err := parseConfig([]byte(sinkBase + "sinks:\n  - {name: ops, type: slack, url_env: TW_NOPE_URL}\n"))
@@ -460,6 +625,7 @@ func TestCheckConfigPrintsSinksWithoutSecrets(t *testing.T) {
 	t.Setenv("TW_HOOK_SECRET", "hmac-value-xyz")
 	t.Setenv("TW_HOOK_AUTH", "Bearer token-value")
 	t.Setenv("TW_TEAMS_URL", "https://contoso.logic.azure.com/workflows/abc?sig=teams-secret-value")
+	t.Setenv("TW_PD_KEY", "pd-routing-key-DO-NOT-PRINT")
 	path := filepath.Join(t.TempDir(), "c.yaml")
 	src := sinkBase + `
 sinks:
@@ -473,6 +639,9 @@ sinks:
   - name: ops-teams
     type: teams
     url_env: TW_TEAMS_URL
+  - name: ops-pagerduty
+    type: pagerduty
+    routing_key_env: TW_PD_KEY
 heartbeat:
   url_env: TW_HOOK_URL
 `
@@ -491,9 +660,12 @@ heartbeat:
 	if !strings.Contains(out, "sink ops-teams type=teams") {
 		t.Fatalf("missing teams sink description:\n%s", out)
 	}
+	if !strings.Contains(out, "sink ops-pagerduty type=pagerduty") {
+		t.Fatalf("missing pagerduty sink description:\n%s", out)
+	}
 	for _, secret := range []string{
 		"SECRETPATH", "hmac-value-xyz", "token-value", "TW_HOOK_SECRET",
-		"teams-secret-value", "TW_TEAMS_URL",
+		"teams-secret-value", "TW_TEAMS_URL", "pd-routing-key-DO-NOT-PRINT",
 	} {
 		if strings.Contains(out, secret) {
 			t.Fatalf("output leaks %q:\n%s", secret, out)
@@ -762,6 +934,17 @@ func TestCheckConfigSetec(t *testing.T) {
 		}
 		if strings.Contains(stdout.String(), "https://hooks.example") {
 			t.Fatalf("printed a value:\n%s", stdout.String())
+		}
+	})
+	t.Run("prints the routing key name offline", func(t *testing.T) {
+		path := writeCfg(t, "collector:\n  setec:\n    server: https://setec.example.ts.net\n"+target+
+			"sinks:\n  - {name: pd, type: pagerduty, routing_key_setec: tail-watch/pd-key}\n")
+		var stdout, stderr strings.Builder
+		if code := run([]string{"check-config", "--config", path}, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "routing_key=setec:tail-watch/pd-key") {
+			t.Fatalf("stdout %s", stdout.String())
 		}
 	})
 	t.Run("local only", func(t *testing.T) {
