@@ -193,12 +193,19 @@ func newDownEventIn(id string, col CollectorInfo, tr Transition, routes *routeTa
 }
 
 func downSeverity(tr Transition, routes *routeTable) Severity {
-	if sev := checkSeverityOf(tr.Target, tr.Check, tr.Err); sev != "" {
+	return failureSeverity(tr.Target, tr.Check, tr.Err, routes)
+}
+
+// failureSeverity is the severity of a down that t's check named check trips
+// with err: the check's own, then the live route's, then the target's. The
+// alerter and the notifier both rank escalations with it.
+func failureSeverity(t Target, check string, err error, routes *routeTable) Severity {
+	if sev := checkSeverityOf(t, check, err); sev != "" {
 		return sev
 	}
-	sev := tr.Target.Severity
-	if tr.Target.Route != "" {
-		if r, ok := routes.get(tr.Target.Route); ok && r.Severity != "" {
+	sev := t.Severity
+	if t.Route != "" {
+		if r, ok := routes.get(t.Route); ok && r.Severity != "" {
 			sev = r.Severity
 		}
 	}

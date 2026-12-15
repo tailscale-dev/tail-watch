@@ -48,19 +48,20 @@ func newAlertedNotifierParents(
 ) *alertedNotifier {
 	t.Helper()
 	clk := newCountingClock()
-	al, err := newAlerter(alertConfig{
-		Clock: clk, Targets: targets, Parents: parents, Recheck: nil, Registerer: prometheus.NewRegistry(), QueueCap: 0,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(al.stopDrain)
 	sc := testSink("a")
 	sc.Queue = queueDisk
 	h := newHarness(
 		t,
 		harnessOpts{sinks: []SinkConfig{sc}, stateDir: dir, clock: clk, tags: nil, intake: 0, scripts: nil},
 	)
+	al, err := newAlerter(alertConfig{
+		Clock: clk, Targets: targets, Parents: parents, Recheck: nil, Registerer: prometheus.NewRegistry(), QueueCap: 0,
+		Routes: &h.n.routes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(al.stopDrain)
 	h.n.cfg.Alerts = al
 	al.addConsumer(h.n)
 	return &alertedNotifier{notifyHarness: h, al: al}

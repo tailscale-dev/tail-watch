@@ -377,9 +377,11 @@ While a target is `DOWN` with an open incident, and is neither flapping nor bein
 released, a check at or above `fail_threshold` whose latest failure has a higher
 severity than the trip SHALL become the tripping check, carrying that failure, even
 when it already is the tripping check, and a `DOWN -> DOWN` transition SHALL be
-emitted. A failure's severity SHALL be what its check sets for it, else the target's.
-The transition SHALL keep `DownSince`. A restored incident SHALL rank below every
-check.
+emitted. A failure's severity SHALL be what its check sets for it, else the live
+route's when the target names one, else the target's. The trip SHALL rank at the
+severity it had when its incident opened or last escalated, not re-ranked after a
+route edit. The transition SHALL keep `DownSince` and SHALL carry it as `Since`. A
+restored incident SHALL rank below every check.
 
 #### Scenario: Page tier fails while the warn tier is down
 
@@ -420,6 +422,67 @@ check.
 - **WHEN** a target is restored as `DOWN` after a restart and `tls:443|14d|warn`
   reaches its threshold
 - **THEN** a `DOWN -> DOWN` transition is emitted with check `tls:443|14d|warn`
+
+#### Scenario: Route lowered at runtime
+
+- **WHEN** target `web` with `route: ops` registered while `ops` had
+  `severity: page`, `ops` is then changed to `severity: warn` in the monitor UI,
+  `web` is `DOWN` tripped by `tls:443|14d`, and `tls:443|3d|page` reaches its
+  threshold
+- **THEN** a `DOWN -> DOWN` transition is emitted with check `tls:443|3d|page`
+
+#### Scenario: Route raised after the incident opens
+
+- **WHEN** `web` with `route: ops` is `DOWN` with a `warn` incident tripped by
+  `tls:443|14d`, `ops` is then changed to `severity: page`, and `tls:443|3d|page`
+  reaches its threshold
+- **THEN** a `DOWN -> DOWN` transition is emitted with check `tls:443|3d|page`
+
+### Requirement: Escalation under a reachability parent
+
+While a target is `DOWN` and its parent is a reachability-only target, a failure at
+the control or tunnel layer SHALL NOT escalate while an ancestor is `DOWN` or
+suppressed. Otherwise it SHALL escalate only when its check is still failing after
+the parent's hold window (`interval` x `fail_threshold` + `timeout`) has passed
+since the first failure of an unbroken run of such failures; a pass, a failure
+at any other layer, an ancestor going `DOWN` or suppressed, and a change of parent
+SHALL each end the run. A failure at any other layer SHALL escalate
+as before.
+
+#### Scenario: Parent outage does not escalate a child
+
+- **WHEN** `nas` with `severity: page` is `DOWN` tripped by `tls:443|14d|warn`, its
+  parent `router` goes `DOWN`, and the warn tier then fails at the tunnel layer
+- **THEN** no transition is emitted for `nas`
+
+#### Scenario: Child unreachable while its parent is up
+
+- **WHEN** `nas` is `DOWN` tripped by `tls:443|14d|warn`, `router` stays up, and the
+  warn tier fails at the tunnel layer before and after `router`'s hold window
+- **THEN** nothing is emitted for the first failure, and the failure after the
+  window emits a `DOWN -> DOWN` transition
+
+#### Scenario: Expiry failure restarts the window
+
+- **WHEN** `nas` is `DOWN` tripped by `tls:443|14d|warn`, `router` is up, the warn
+  tier fails at the tunnel layer, then on the expiring leaf, and then at the tunnel
+  layer again after `router`'s hold window
+- **THEN** that tunnel failure emits nothing, and only a tunnel failure a full window
+  later escalates
+
+#### Scenario: Parent outage between child samples
+
+- **WHEN** `nas` is `DOWN` tripped by `tls:443|14d|warn`, its warn tier fails at the
+  tunnel layer, `router` goes `DOWN` and recovers before `nas` is probed again, and
+  `nas` then fails at the tunnel layer after the original window
+- **THEN** that failure emits nothing, and only a tunnel failure a full window later
+  escalates
+
+#### Scenario: Port closes under a parent
+
+- **WHEN** `nas` is `DOWN` tripped by `tls:443|14d|warn`, `router` is up, and the
+  warn tier fails at the service layer because the port refuses the connection
+- **THEN** a `DOWN -> DOWN` transition is emitted at once
 
 ### Requirement: Tripping check at a shared threshold
 

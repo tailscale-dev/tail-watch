@@ -17,7 +17,8 @@
   certificate that does not verify takes the target's severity, so it pages once. While
   a target is `DOWN`, a failure with a higher severity escalates the incident: a
   `target.recovered` with `"reason": "escalated"` closes it and a new `target.down`
-  opens at the higher severity. Two `tls:` checks on one target with the same port and
+  opens at the higher severity, keeping the outage's `since`. A parent's outage does
+  not escalate its children. Two `tls:` checks on one target with the same port and
   window, such as `tls:443` and `tls:443|7d`, are rejected as duplicates. The monitor
   UI's TLS row has window and severity fields. See
   [Warn before a certificate pages](docs/how-to/tls-expiry-tiers.md).

@@ -257,6 +257,12 @@ nothing.
 - **THEN** one `target.recovered` with no `reason` resolves the page down, and both
   `ops` and `pager` receive it
 
+#### Scenario: Escalation keeps the outage start
+
+- **WHEN** `web` went `DOWN` at a warn tier at 14:00 and escalates at 17:00
+- **THEN** the page `target.down` has the `since` of 14:00, and its recovery's
+  `duration_seconds` counts from 14:00
+
 #### Scenario: No de-escalation
 
 - **WHEN** `web` has an open `page` incident and a `DOWN -> DOWN` transition arrives

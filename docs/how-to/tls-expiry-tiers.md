@@ -39,6 +39,7 @@ escalates:
    that got the `warn` down.
 2. A `target.down` with severity `page` opens a new incident and reaches every
    sink whose routing passes a page, including the `min_severity: page` ones.
+   Its `since` is still when `web` first went `DOWN`.
 
 When the certificate is renewed, both checks pass and one `target.recovered`
 closes the page incident. An incident does not drop back to `warn` while the
@@ -53,6 +54,11 @@ incident whichever tier trips first.
 
 If `web` already has a `warn` incident when the port closes, the next failure
 escalates it to `page` as above, even with only the `warn` tier configured.
+
+When `web` has a `parent`, an outage of that parent does not escalate it: a
+timeout while the parent is `DOWN` belongs to the parent's incident. With the
+parent up, a timeout escalates only once it outlasts the parent's own
+threshold, the same grace a target that is not yet `DOWN` gets.
 
 One case still sends three notifications: a new monitor whose certificate
 already has less than 3 days left. Both tiers fail on expiry, each needs

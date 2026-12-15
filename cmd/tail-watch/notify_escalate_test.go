@@ -178,3 +178,96 @@ func targetEvents(t *testing.T, f *fakeSink) []Event {
 	}
 	return out
 }
+
+// An escalation replaces the incident but not the outage: the page down's
+// since, the incident's DownSince and the final duration all start at the
+// warn trip.
+func TestEscalationKeepsOutageStart(t *testing.T) {
+	t.Parallel()
+	nas := alertTarget("nyc-nas", warnTier, pageTier)
+	an := newAlertedNotifier(t, t.TempDir(), []*Target{nas})
+	an.start(t)
+	pass(an.al, nas)
+	failTier(an.al, nas, warnTier, layerService, 3)
+	f := an.sinks["a"]
+	eventually(t, func() bool { return len(targetEvents(t, f)) == 1 })
+	an.clock.Advance(3 * time.Hour)
+	failTier(an.al, nas, pageTier, layerService, 3)
+	eventually(t, func() bool { return len(targetEvents(t, f)) == 3 })
+	got := targetEvents(t, f)
+	start := got[0].Since.Time()
+	if page := got[2]; page.Severity != SeverityPage || !page.Since.Time().Equal(start) {
+		t.Fatalf("page down %+v, want since %s", page, start)
+	}
+	an.n.mu.Lock()
+	downSince := an.n.b.openIncidentFor("nyc-nas").DownSince
+	an.n.mu.Unlock()
+	if !downSince.Equal(start) {
+		t.Fatalf("incident down since %s, want %s", downSince, start)
+	}
+	an.clock.Advance(time.Hour)
+	recoverTarget(an.al, nas)
+	eventually(t, func() bool { return len(targetEvents(t, f)) == 4 })
+	if rec := targetEvents(t, f)[3]; *rec.DurationSeconds < int64((4 * time.Hour).Seconds()) {
+		t.Fatalf("recovery after %ds, want the whole 4h outage", *rec.DurationSeconds)
+	}
+}
+
+// A route lowered to warn at runtime leaves Target.Severity at page. The
+// alerter ranks with the live table, as the notifier does, so the page tier
+// still escalates the warn incident.
+func TestEscalationFollowsLiveRoute(t *testing.T) {
+	t.Parallel()
+	nas := alertTarget("nyc-nas", "tls:443|14d", pageTier)
+	nas.Route = "r"
+	an := newAlertedNotifier(t, t.TempDir(), []*Target{nas})
+	lowered := Route{
+		Name: "r", Severity: SeverityWarn, Names: []string{"a"}, Indexes: []int{0},
+		Missing: nil, Mention: "", Source: "",
+	}
+	an.n.routes.Store(newRouteTable([]Route{lowered}))
+	an.start(t)
+	pass(an.al, nas)
+	failTier(an.al, nas, "tls:443|14d", layerService, 3)
+	f := an.sinks["a"]
+	eventually(t, func() bool { return len(targetEvents(t, f)) == 1 })
+	if got := targetEvents(t, f)[0]; got.Severity != SeverityWarn {
+		t.Fatalf("first down %+v", got)
+	}
+	failTier(an.al, nas, pageTier, layerService, 3)
+	eventually(t, func() bool { return len(targetEvents(t, f)) == 3 })
+	got := targetEvents(t, f)
+	if got[1].Reason != reasonEscalated || got[2].Severity != SeverityPage || got[2].Check != pageTier {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// A route raised to page after a warn incident opens still lets the page tier
+// escalate: the alerter keeps the severity the incident opened at, as the
+// notifier does, instead of re-ranking the old trip with the new route.
+func TestEscalationAfterRouteRaise(t *testing.T) {
+	t.Parallel()
+	nas := alertTarget("nyc-nas", "tls:443|14d", pageTier)
+	nas.Route = "r"
+	nas.Severity = SeverityWarn
+	an := newAlertedNotifier(t, t.TempDir(), []*Target{nas})
+	route := func(sev Severity) *routeTable {
+		return newRouteTable([]Route{{
+			Name: "r", Severity: sev, Names: []string{"a"}, Indexes: []int{0},
+			Missing: nil, Mention: "", Source: "",
+		}})
+	}
+	an.n.routes.Store(route(SeverityWarn))
+	an.start(t)
+	pass(an.al, nas)
+	failTier(an.al, nas, "tls:443|14d", layerService, 3)
+	f := an.sinks["a"]
+	eventually(t, func() bool { return len(targetEvents(t, f)) == 1 })
+	an.n.routes.Store(route(SeverityPage))
+	failTier(an.al, nas, pageTier, layerService, 3)
+	eventually(t, func() bool { return len(targetEvents(t, f)) == 3 })
+	got := targetEvents(t, f)
+	if got[1].Reason != reasonEscalated || got[2].Severity != SeverityPage || got[2].Check != pageTier {
+		t.Fatalf("got %+v", got)
+	}
+}
