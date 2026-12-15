@@ -86,7 +86,7 @@ Items that use more of Tailscale's own features, per the "Dogfooding Tailscale" 
 - [ ] Declarative `tailscale serve` config for the systemd deployment, in place of the
   imperative `tailscale serve --service ... --bg`. Check which Tailscale version added
   it [S]
-- [ ] Node key-expiry check (`key-expiry`): monitor `PeerStatus.KeyExpiry` /
+- [x] Node key-expiry check (`key-expiry`): monitor `PeerStatus.KeyExpiry` /
   `Node.KeyExpiry` via LocalAPI using the `<window>|<severity>` and escalation model
   from `tls:`, warning before a router or gateway key expires and fails closed [M]
 - [ ] HA subnet router redundancy visibility: track standby routers alongside the

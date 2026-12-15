@@ -71,14 +71,14 @@ that have exactly one `icmp` or one `tsping` check.
 The `checks` field SHALL be a list of check rows, not text in the check syntax. The list
 SHALL start empty when the form opens to add a monitor. The operator SHALL add a row with
 an "Add check" control and remove any row with its own control. A row SHALL have a type of
-ICMP, TSPing, TCP, TLS or HTTP. A TCP row and a TLS row SHALL each have a port. A TLS row SHALL also
+ICMP, TSPing, TCP, TLS, Node key expiry or HTTP. A TCP row and a TLS row SHALL each have a port. A TLS row and a Node key expiry row SHALL each
 have an optional expiry window and a severity of monitor severity, `warn` or `page`. An HTTP
 row SHALL have a scheme (`http` or `https`), an optional port, a path and an optional text
 the body must contain, and its host SHALL be taken from the address field when the form is
 submitted, with an IPv6 address in brackets. On submit the form SHALL send each row, in
 order and without dropping any, as the existing check string (`icmp`, `tsping`,
-`tcp:<port>`, `tls:<port>[|<window>[|<severity>]]`, `http:<url>[|<text>]`), with a TLS
-severity and no window sent as window `7d`. The form SHALL NOT reject an empty
+`tcp:<port>`, `tls:<port>[|<window>[|<severity>]]`, `key-expiry[:<window>[|<severity>]]`,
+`http:<url>[|<text>]`), with a TLS or Node key expiry severity and no window sent as window `7d`. The form SHALL NOT reject an empty
 list itself: the server's validation SHALL decide. A server error that carries a row index
 SHALL be shown on that row, and one without an index SHALL be shown with the list. When
 editing, the form SHALL show the monitor's existing check strings as rows. A string that
@@ -178,6 +178,18 @@ as a Custom row holding the raw string and SHALL be sent unchanged.
 - **WHEN** the operator saves a TLS row with port `443` and window `2w`
 - **THEN** the server's invalid TLS window error is shown on that row and nothing is
   saved
+
+#### Scenario: Node key expiry row with a window and a severity
+
+- **WHEN** the operator adds a Node key expiry row with window `14d` and severity
+  `warn`, and another with no window and severity `page`
+- **THEN** the form sends `key-expiry:14d|warn` and `key-expiry:7d|page`
+
+#### Scenario: Edit shows Node key expiry tiers
+
+- **WHEN** the operator edits a monitor stored with `key-expiry` and `key-expiry:14d|warn`
+- **THEN** the form shows a Node key expiry row with empty window and monitor severity,
+  and a Node key expiry row with window `14d` and severity `warn`
 
 ### Requirement: Delete confirmation
 

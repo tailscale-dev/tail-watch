@@ -33,4 +33,4 @@
 
 - [x] 6.1 Run `openspec validate add-key-expiry-check --strict`, `mise run check`, `go test -race`, `mise run vulncheck`, and `markdownlint-cli2`
 - [x] 6.2 Run live-tailnet verification via `scripts/live-stack.sh` (peer by IP/name, `Self` by IP/name, wide-window expiry failure, missing peer, and non-Tailscale IP rejection)
-- [ ] 6.3 Archive the change and tick the ROADMAP.md item after review/PR prep
+- [x] 6.3 Archive the change and tick the ROADMAP.md item after review/PR prep

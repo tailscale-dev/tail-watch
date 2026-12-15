@@ -39,7 +39,7 @@ ignored and only YAML targets run.
 
 When `collector.local_only` is `true`, a target that sets no `network` SHALL default to
 `local` instead of `tailnet`, and validation SHALL reject, with every problem listed and
-each naming its field: a target with `network: tailnet` (`defaults` has no `network` key), any `tsping`
+each naming its field: a target with `network: tailnet` (`defaults` has no `network` key), any `tsping` or `key-expiry`
 check, the UI being on from `collector.ui` or the `--ui` flag, and `collector.setec` or any
 `*_setec` key. `tail-watch check-config` SHALL apply the same rules.
 
@@ -84,6 +84,11 @@ check, the UI being on from `collector.ui` or the `--ui` flag, and `collector.se
   another lists a `tsping` check
 - **THEN** validation fails with an error for each, naming the target's `network` field
   and the `checks` entry
+
+#### Scenario: Local-only rejects key-expiry
+
+- **WHEN** `collector.local_only: true` is set and a target lists `key-expiry`
+- **THEN** validation fails with an error naming the target and the `checks` entry
 
 #### Scenario: Local-only rejects the UI
 
@@ -146,14 +151,18 @@ target's severity is the route's.
 
 Each entry in a target's `checks` list SHALL be one of: `icmp`; `tcp:<port>`;
 `tls:<port>` optionally followed by `|<window>` and then `|<severity>`; `http:<url>`
-optionally followed by `|<text>` where `<text>` must appear in the response body; or
-`tsping`. `<port>` SHALL be an integer from 1 to 65535. `<window>` SHALL be a whole
+optionally followed by `|<text>` where `<text>` must appear in the response body;
+`tsping`; or `key-expiry` optionally followed by `:<window>` and then `|<severity>`.
+`<port>` SHALL be an integer from 1 to 65535. `<window>` SHALL be a whole
 number from 1 followed by `d` (days) or `h` (hours), at most 3650 days. `<severity>`
 SHALL be `warn` or `page`. The config loader SHALL reject any other form, including a
-`tls:` value that is not `tls:<port>`. It SHALL reject a target whose checks repeat a
-probe: the same check string twice, or two `tls:` checks with the same port and the
-same window, counting a missing window as 7 days, whatever their severities. The error
-SHALL name the later check and, when the strings differ, the earlier one.
+`tls:` value that is not `tls:<port>` or a `key-expiry:` value with no valid window. It
+SHALL reject `key-expiry` on a target whose `addr` is a literal non-Tailscale IP
+address. It
+SHALL reject a target whose checks repeat a probe: the same check string twice, two
+`tls:` checks with the same port and the same window, or two `key-expiry` checks with
+the same window, counting a missing window as 7 days, whatever their severities. The
+error SHALL name the later check and, when the strings differ, the earlier one.
 
 #### Scenario: HTTP check with body match
 
@@ -210,6 +219,30 @@ SHALL name the later check and, when the strings differ, the earlier one.
 - **WHEN** a target lists `tls:443|14d|info`
 - **THEN** loading fails with an error naming the target, the check, and an invalid
   TLS severity
+
+#### Scenario: Key-expiry checks with window and severity
+
+- **WHEN** a target lists `key-expiry`, `key-expiry:14d|warn`, and `key-expiry:3d|page`
+- **THEN** the target loads and the check strings are `key-expiry`, `key-expiry:14d|warn`,
+  and `key-expiry:3d|page`
+
+#### Scenario: Invalid key-expiry window or severity
+
+- **WHEN** a target lists `key-expiry:`, `key-expiry:2w`, `key-expiry:0d`,
+  `key-expiry:3651d`, or `key-expiry:14d|info`
+- **THEN** loading fails with an error naming the target and the check
+
+#### Scenario: Equivalent key-expiry checks are duplicates
+
+- **WHEN** a target lists `key-expiry` and `key-expiry:7d`, or `key-expiry:14d|warn` and
+  `key-expiry:336h`, or `key-expiry:3d|warn` and `key-expiry:3d|page`
+- **THEN** loading fails with a duplicate-check error at the second check that names
+  the first
+
+#### Scenario: Key-expiry rejects literal non-Tailscale IP
+
+- **WHEN** a target sets `addr: 10.20.0.50` and lists `key-expiry`
+- **THEN** loading fails with an error naming the target, check, and non-Tailscale IP
 
 ### Requirement: Config validation
 
