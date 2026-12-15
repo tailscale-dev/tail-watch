@@ -140,6 +140,11 @@ func TestCheckParsing(t *testing.T) {
 		"tls:1",
 		"tls:443",
 		"tls:65535",
+		"tls:443|14d",
+		"tls:443|36h",
+		"tls:443|14d|warn",
+		"tls:443|3d|page",
+		"tls:443|3650d",
 		"tsping",
 		"http:https://10.0.0.1/|DSM",
 		"http:http://host.example/health",
@@ -161,7 +166,31 @@ func TestCheckParsing(t *testing.T) {
 		{"tls:0", "invalid TLS port"},
 		{"tls:abc", "invalid TLS port"},
 		{"tls:10.20.0.50:443", "invalid TLS port"},
+		{"tls:443|", "invalid TLS window"},
+		{"tls:443|0d", "invalid TLS window"},
+		{"tls:443|14", "invalid TLS window"},
+		{"tls:443|2w", "invalid TLS window"},
+		{"tls:443|-1d", "invalid TLS window"},
+		{"tls:443|+1d", "invalid TLS window"},
+		{"tls:443|3651d", "invalid TLS window"},
+		{"tls:443|14d|info", "invalid TLS severity"},
+		{"tls:443|14d|", "invalid TLS severity"},
+		{"tls:443|14d|warn|x", "invalid TLS severity"},
 		{"snmp", "unknown check type"},
+	}
+	for _, src := range []string{"tls:443", "tls:443|14d", "tls:443|36h|warn", "tls:443|7d|page"} {
+		c, err := parseCheck(src)
+		if err != nil || c.String() != src {
+			t.Errorf("parse %q: String %v err %v", src, c, err)
+		}
+	}
+	for src, want := range map[string]time.Duration{
+		"tls:443": tlsExpiryWindow, "tls:443|14d": 14 * 24 * time.Hour, "tls:443|36h|warn": 36 * time.Hour,
+	} {
+		c, _ := parseCheck(src)
+		if got := c.(tlsCheck).expiryWindow(); got != want {
+			t.Errorf("parse %q: window %s, want %s", src, got, want)
+		}
 	}
 	for _, tt := range bad {
 		_, err := parseCheck(tt.src)
@@ -187,6 +216,28 @@ targets:
   - {name: a, addr: 10.0.0.2, checks: [icmp]}
 `,
 			wants: []string{"colector", "duplicate target name \"a\""},
+		},
+		{
+			name:  "duplicate check string",
+			src:   "targets: [{name: nyc-nas, addr: 10.0.0.1, checks: ['tcp:445', 'tcp:445']}]",
+			wants: []string{`checks[1]: target nyc-nas: duplicate check "tcp:445"`},
+		},
+		{
+			name:  "tls default window spelled out",
+			src:   "targets: [{name: nyc-nas, addr: 10.0.0.1, checks: ['tls:443', 'tls:443|7d']}]",
+			wants: []string{`checks[1]: target nyc-nas: duplicate check "tls:443|7d": it probes the same as "tls:443"`},
+		},
+		{
+			name: "tls window in hours",
+			src:  "targets: [{name: nyc-nas, addr: 10.0.0.1, checks: ['tls:443|14d|warn', 'tls:443|336h']}]",
+			wants: []string{
+				`checks[1]: target nyc-nas: duplicate check "tls:443|336h": it probes the same as "tls:443|14d|warn"`,
+			},
+		},
+		{
+			name:  "tls same window two severities",
+			src:   "targets: [{name: nyc-nas, addr: 10.0.0.1, checks: ['tls:443|3d|warn', 'tls:443|3d|page']}]",
+			wants: []string{`duplicate check "tls:443|3d|page": it probes the same as "tls:443|3d|warn"`},
 		},
 		{
 			name:  "missing addr",
@@ -288,6 +339,10 @@ targets:
 	}
 	if got := cfg.Targets[0].Checks[0].String(); got != "tls:443" {
 		t.Fatalf("check %q", got)
+	}
+	tiers := "targets: [{name: nas, addr: 10.0.0.1, checks: ['tls:443|14d|warn', 'tls:443|3d|page', 'tls:8443']}]"
+	if _, terr := parseConfig([]byte(tiers)); terr != nil {
+		t.Fatalf("distinct tiers and ports: %v", terr)
 	}
 }
 

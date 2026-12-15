@@ -121,6 +121,9 @@ func teamsHeadline(ev Event, statusURL string) (string, string) {
 		return fmt.Sprintf("DOWN  %s  %s%s", link, check, layerNote(ev)), teamsColorDown
 	case EventRecovered:
 		after := humanDuration(secondsOf(ev.DurationSeconds))
+		if ev.Reason == reasonEscalated {
+			return fmt.Sprintf("ESCALATED %s %s after %s, see the next alert", link, check, after), teamsColorFlapping
+		}
 		return fmt.Sprintf("RECOVERED %s %s after %s%s", link, check, after, removedNote(ev)), teamsColorRecovered
 	case EventFlapping:
 		return fmt.Sprintf("FLAPPING %s %s%s", link, check, layerNote(ev)), teamsColorFlapping

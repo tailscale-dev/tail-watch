@@ -11,7 +11,9 @@ import (
 )
 
 func checkRow(typ string, overrides map[string]string) map[string]string {
-	row := map[string]string{"type": typ, "scheme": "http", "port": "", "path": "/", "text": "", "raw": ""}
+	row := map[string]string{
+		"type": typ, "scheme": "http", "port": "", "path": "/", "text": "", "raw": "", "window": "", "severity": "",
+	}
 	maps.Copy(row, overrides)
 	return row
 }
@@ -69,6 +71,13 @@ func TestUICheckConversion(t *testing.T) {
 		toCase("", checkRow("tsping", nil), "tsping"),
 		toCase("", checkRow("tcp", map[string]string{"port": " 445 "}), "tcp:445"),
 		toCase("", checkRow("tls", map[string]string{"port": " 443 "}), "tls:443"),
+		toCase("", checkRow("tls", map[string]string{"port": "443", "window": " 14d "}), "tls:443|14d"),
+		toCase(
+			"",
+			checkRow("tls", map[string]string{"port": "443", "window": "3d", "severity": "page"}),
+			"tls:443|3d|page",
+		),
+		toCase("", checkRow("tls", map[string]string{"port": "443", "severity": "warn"}), "tls:443|7d|warn"),
 		toCase("", checkRow("tcp", nil), "tcp:"),
 		toCase(
 			"10.20.0.50",
@@ -88,6 +97,14 @@ func TestUICheckConversion(t *testing.T) {
 		fromCase("", "tcp:70000", checkRow("tcp", map[string]string{"port": "70000"})),
 		fromCase("", "tcp:x", checkRow("custom", map[string]string{"raw": "tcp:x"})),
 		fromCase("", "tls:443", checkRow("tls", map[string]string{"port": "443"})),
+		fromCase(
+			"",
+			"tls:443|14d|warn",
+			checkRow("tls", map[string]string{"port": "443", "window": "14d", "severity": "warn"}),
+		),
+		fromCase("", "tls:443|36h", checkRow("tls", map[string]string{"port": "443", "window": "36h"})),
+		fromCase("", "tls:443||warn", checkRow("custom", map[string]string{"raw": "tls:443||warn"})),
+		fromCase("", "tls:443|2w", checkRow("custom", map[string]string{"raw": "tls:443|2w"})),
 		fromCase("", "snmp:1", checkRow("custom", map[string]string{"raw": "snmp:1"})),
 		fromCase(
 			"10.20.0.50",
@@ -139,7 +156,8 @@ func TestUICheckConversion(t *testing.T) {
 func TestUICheckRoundTrip(t *testing.T) {
 	t.Parallel()
 	strs := []string{
-		"icmp", "tsping", "tcp:445", "tcp:70000", "tls:443", "snmp:1", "tcp:x",
+		"icmp", "tsping", "tcp:445", "tcp:70000", "tls:443", "tls:443|14d", "tls:443|3d|page", "tls:443|2w",
+		"snmp:1", "tcp:x",
 		"http:https://10.20.0.50:5001/|DSM", "http:http://10.20.0.50/", "http:http://10.20.0.50:80/status?x=1|ok",
 		"http:http://other.lab/", "http:http://10.20.0.50/#f",
 	}

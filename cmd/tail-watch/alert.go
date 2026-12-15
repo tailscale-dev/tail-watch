@@ -427,6 +427,7 @@ func (a *alerter) observeFailure(ts *targetState, cs *checkState, cl Classified)
 	}
 	a.freezeOpen(cs)
 	if ts.state == StateDown {
+		a.escalate(ts, cs)
 		return nil
 	}
 	if ts.hold.on && holdable(cl.Layer) {
@@ -552,6 +553,8 @@ func (a *alerter) disarmHold(ts *targetState) {
 }
 
 func (a *alerter) enterDown(ts *targetState, cs *checkState) []string {
+	cs.failedSinceDown = true
+	cs = a.highestTripped(ts, cs)
 	a.applyTrip(ts, cs)
 	cs.failedSinceDown = true
 	ts.releasing = false
@@ -598,6 +601,65 @@ func (a *alerter) emitFreshDown(ts *targetState, from State) []string {
 	a.writeGauge(ts)
 	a.emit(ts, from, StateDown, false, sup)
 	return rel
+}
+
+// severityOf is the severity a down tripped by check failing with err would
+// carry: what the check sets for err, else the target's. A restored incident
+// has no tripping check, so it ranks below every check. err must be the one
+// the transition will carry (tripFrom's), or the notifier ranks it otherwise.
+func severityOf(ts *targetState, check string, err error) Severity {
+	if check == "" {
+		return ""
+	}
+	if sev := checkSeverityOf(ts.target, check, err); sev != "" {
+		return sev
+	}
+	if ts.target.Severity != "" {
+		return ts.target.Severity
+	}
+	return SeverityPage
+}
+
+// highestTripped is the check at its failure threshold whose severity ranks
+// highest, preferring cs on a tie, so a target whose checks trip together
+// opens one incident at the highest severity.
+func (a *alerter) highestTripped(ts *targetState, cs *checkState) *checkState {
+	name := checkName(ts, cs)
+	best, bestRank := cs, severityOf(ts, name, tripFrom(cs, name).Err).rank()
+	need := failThreshold(ts.target.FailThreshold)
+	for _, chk := range ts.target.Checks {
+		other := ts.checks[chk.String()]
+		if other == nil || other == cs || !other.lastFail || other.consecFail < need {
+			continue
+		}
+		if r := severityOf(ts, chk.String(), tripFrom(other, chk.String()).Err).rank(); r > bestRank {
+			best, bestRank = other, r
+		}
+	}
+	if best != cs {
+		a.freezeOpen(best)
+	}
+	return best
+}
+
+// escalate moves the trip of a target with an open incident to cs when cs,
+// at its threshold, now fails with a higher severity than the trip, and emits
+// DOWN -> DOWN. The notifier decides whether the incident escalates. The new
+// trip carries cs's latest failure, which may be the tripping check's own: a
+// warn tier whose port then closes fails with the target's severity. Severity
+// only rises, so a trip moves at most once per rank.
+func (a *alerter) escalate(ts *targetState, cs *checkState) {
+	if !ts.incidentOpen() || ts.flapping || ts.releasing {
+		return
+	}
+	name := checkName(ts, cs)
+	if severityOf(ts, name, cs.lastErr).rank() <= severityOf(ts, ts.trip.Check, ts.trip.Err).rank() {
+		return
+	}
+	trip := tripFrom(cs, name)
+	trip.Err, trip.Layer, trip.Path = cs.lastErr, cs.lastLayer, cs.lastPath
+	ts.trip = trip
+	a.emit(ts, StateDown, StateDown, false, nil)
 }
 
 func (a *alerter) applyTrip(ts *targetState, cs *checkState) {

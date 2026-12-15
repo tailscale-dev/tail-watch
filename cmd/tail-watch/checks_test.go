@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -830,6 +832,34 @@ func TestTLSCheck(t *testing.T) {
 		}
 	})
 
+	t.Run("per-check window", func(t *testing.T) {
+		t.Parallel()
+		tenDays := leaf("nas.tailnet.ts.net", start.Add(-time.Hour), start.Add(10*day))
+		for _, tt := range []struct {
+			check string
+			fail  bool
+		}{
+			{"tls:443", false},
+			{"tls:443|14d|warn", true},
+			{"tls:443|240h", false},
+			{"tls:443|241h", true},
+			{"tls:443|3d|page", false},
+		} {
+			env := startTLS(t, tenDays)
+			chk := mustCheck(t, tt.check).(tlsCheck)
+			chk.clock = clk
+			chk.roots = ca.pool
+			res, err := chk.Run(context.Background(), env, tlsTarget("nas.tailnet.ts.net", false))
+			var expiry *certExpiryError
+			if tt.fail != errors.As(err, &expiry) {
+				t.Errorf("%s: err %v, want expiry failure %v", tt.check, err, tt.fail)
+			}
+			if res.Check != tt.check {
+				t.Errorf("%s: result check %q", tt.check, res.Check)
+			}
+		}
+	})
+
 	t.Run("expired leaf fails verification, not the window", func(t *testing.T) {
 		t.Parallel()
 		env := startTLS(t, leaf("nas.tailnet.ts.net", start.Add(-48*time.Hour), start.Add(-time.Hour)))
@@ -1080,4 +1110,55 @@ func createCert(t *testing.T, tmpl, parent *x509.Certificate, pub any, priv any)
 		t.Fatal(err)
 	}
 	return der
+}
+
+func TestTLSSeverityFor(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC)
+	expiring := &certExpiryError{notAfter: at, name: "web.tailnet.ts.net", expired: false}
+	for _, tt := range []struct {
+		name string
+		err  error
+		want Severity
+	}{
+		{"expiring", expiring, SeverityWarn},
+		{"wrapped expiring", fmt.Errorf("probe: %w", expiring), SeverityWarn},
+		{"expired", &certExpiryError{notAfter: at, name: "web.tailnet.ts.net", expired: true}, ""},
+		{"not yet valid", &certNotYetValidError{notBefore: at, name: "web.tailnet.ts.net"}, ""},
+		{"refused", syscall.ECONNREFUSED, ""},
+		{"no error", nil, ""},
+	} {
+		chk, ok := mustCheck(t, "tls:443|14d|warn").(tlsCheck)
+		if !ok {
+			t.Fatal("not a tlsCheck")
+		}
+		if got := chk.severityFor(tt.err); got != tt.want {
+			t.Errorf("%s: severity %q, want %q", tt.name, got, tt.want)
+		}
+	}
+	if got := mustCheck(t, "tls:443|14d").(tlsCheck).severityFor(expiring); got != "" {
+		t.Errorf("no severity set: %q", got)
+	}
+}
+
+func TestCheckLeafMarksExpired(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		name     string
+		notAfter time.Time
+		expired  bool
+	}{
+		{"expired an hour ago", now.Add(-time.Hour), true},
+		{"expires in an hour", now.Add(time.Hour), false},
+	} {
+		leaf := new(x509.Certificate)
+		leaf.NotBefore = now.Add(-48 * time.Hour)
+		leaf.NotAfter = tt.notAfter
+		var expiry *certExpiryError
+		err := checkLeaf([]*x509.Certificate{leaf}, now, tlsExpiryWindow)
+		if !errors.As(err, &expiry) || expiry.expired != tt.expired {
+			t.Errorf("%s: err %v, want certExpiryError with expired %v", tt.name, err, tt.expired)
+		}
+	}
 }

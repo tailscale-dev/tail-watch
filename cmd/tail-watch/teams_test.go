@@ -126,7 +126,12 @@ func TestTeamsGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	escalated := ev.recovered
+	escalated.Reason = reasonEscalated
+	escalated.Check = warnTier
+
 	cases := map[string][]byte{
+		"escalated":      renderTeamsJSON(t, []Event{escalated}, teamsSinkCfg(nil)),
 		"down":           renderTeamsJSON(t, []Event{down}, teamsSinkCfg(nil)),
 		"recovered":      renderTeamsJSON(t, []Event{ev.recovered}, teamsSinkCfg(nil)),
 		"router-14-deps": renderTeamsJSON(t, []Event{ev.router}, teamsSinkCfg(nil)),

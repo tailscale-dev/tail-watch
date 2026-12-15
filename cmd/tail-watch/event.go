@@ -21,6 +21,8 @@ const (
 	prefixEvent   = "evt_"
 	prefixBatch   = "bat_"
 	reasonRemoved = "removed"
+	// reasonEscalated closes an incident that a higher-severity down replaces.
+	reasonEscalated = "escalated"
 )
 
 // newID returns prefix plus a 26 character Crockford base32 identifier: 48 bits
@@ -173,20 +175,12 @@ func newDownEvent(id string, col CollectorInfo, tr Transition) Event {
 	return newDownEventIn(id, col, tr, nil)
 }
 
-// newDownEventIn resolves severity from the live route table when the target
-// names a route that is present. A nil table, or a route the table does not
-// hold, keeps the severity already stored on the target.
+// newDownEventIn takes the severity of the tripping check when the check sets
+// one. Otherwise it resolves severity from the live route table when the
+// target names a route that is present. A nil table, or a route the table does
+// not hold, keeps the severity already stored on the target.
 func newDownEventIn(id string, col CollectorInfo, tr Transition, routes *routeTable) Event {
-	sev := tr.Target.Severity
-	if tr.Target.Route != "" {
-		if r, ok := routes.get(tr.Target.Route); ok && r.Severity != "" {
-			sev = r.Severity
-		}
-	}
-	if sev == "" {
-		sev = SeverityPage
-	}
-	ev := baseEvent(id, EventDown, sev, tr.At, col)
+	ev := baseEvent(id, EventDown, downSeverity(tr, routes), tr.At, col)
 	ev.Target = eventTargetOf(tr.Target)
 	ev.Check = tr.Check
 	ev.Layer = string(tr.Layer)
@@ -196,6 +190,45 @@ func newDownEventIn(id string, col CollectorInfo, tr Transition, routes *routeTa
 	ev.Path = eventPathOf(tr.Path)
 	ev.Dependents = depsPtr(tr.Dependents)
 	return ev
+}
+
+func downSeverity(tr Transition, routes *routeTable) Severity {
+	if sev := checkSeverityOf(tr.Target, tr.Check, tr.Err); sev != "" {
+		return sev
+	}
+	sev := tr.Target.Severity
+	if tr.Target.Route != "" {
+		if r, ok := routes.get(tr.Target.Route); ok && r.Severity != "" {
+			sev = r.Severity
+		}
+	}
+	if sev == "" {
+		sev = SeverityPage
+	}
+	return sev
+}
+
+// severityCheck is a check that may set the severity of some of its failures.
+type severityCheck interface {
+	severityFor(err error) Severity
+}
+
+// checkSeverityOf is the severity that t's check named check sets for a
+// failure with err, or empty when it sets none or t has no such check.
+func checkSeverityOf(t Target, check string, err error) Severity {
+	if check == "" {
+		return ""
+	}
+	for _, c := range t.Checks {
+		if c.String() != check {
+			continue
+		}
+		if sc, ok := c.(severityCheck); ok {
+			return sc.severityFor(err)
+		}
+		return ""
+	}
+	return ""
 }
 
 func downSinceOf(tr Transition) time.Time {
@@ -218,7 +251,8 @@ func newFlappingEvent(id string, col CollectorInfo, tr Transition) Event {
 }
 
 // newRecoveredEvent resolves the down event held by inc. Reason is "removed"
-// when the target disappeared rather than recovered.
+// when the target disappeared or "escalated" when a higher-severity incident
+// replaces inc.
 func newRecoveredEvent(id string, col CollectorInfo, inc *incident, at time.Time, deps []string, reason string) Event {
 	down := inc.Down
 	ev := baseEvent(id, EventRecovered, down.Severity, at, col)
@@ -256,6 +290,9 @@ const (
 	mapDown
 	mapRecovered
 	mapFlapping
+	// mapEscalate is a down for a target with an open incident. It escalates
+	// the incident when the down's severity outranks the incident's.
+	mapEscalate
 )
 
 // mapTransition applies the transition-to-event table. open reports whether
@@ -266,6 +303,8 @@ func mapTransition(tr Transition, open bool) mapKind {
 		return mapFlapping
 	case tr.To == StateDown && !open:
 		return mapDown
+	case tr.To == StateDown && open:
+		return mapEscalate
 	case tr.To == StateUp && open:
 		return mapRecovered
 	default:

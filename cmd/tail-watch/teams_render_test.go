@@ -141,7 +141,7 @@ func hostColor(t *testing.T, hostConfig map[string]any, name string) string {
 var teamsHeadlineColors = map[string]string{
 	"down": "attention", "escape": "attention", "long-error": "attention", "route-mention": "attention",
 	"router-14-deps": "attention", "status-link": "attention",
-	"recovered": "good", "flapping": "warning", "started": "default", "test": "default",
+	"recovered": "good", "escalated": "warning", "flapping": "warning", "started": "default", "test": "default",
 }
 
 // TestTeamsCardRender renders every golden card in Chromium the way the

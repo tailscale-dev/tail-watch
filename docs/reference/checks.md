@@ -11,7 +11,7 @@ burst.
 | TCP connect | `tcp:<port>` | A TCP connection to `addr:<port>` is established. |
 | HTTP request | `http:<url>` or `http:<url>\|<text>` | The status is 2xx or 3xx and, if `<text>` is given, the body contains it. |
 | Tailscale ping | `tsping` | tailscaled reports a disco pong. |
-| TLS certificate | `tls:<port>` | The handshake succeeds and the leaf expires at least 7 days from now. |
+| TLS certificate | `tls:<port>`, `tls:<port>\|<window>` or `tls:<port>\|<window>\|<severity>` | The handshake succeeds and the leaf expires no sooner than `<window>` from now (7 days by default). |
 
 The same check string cannot appear twice in one target. Every check that fails
 gets a failure layer; see [Failure layers](../explanation/failure-layers.md).
@@ -105,6 +105,25 @@ Failures:
 TLS handshake. A value that is not a port, such as `tls:10.20.0.50:443`, fails
 to load and the error names the target and the check.
 
+`tls:<port>|<window>` sets how far out the leaf must stay valid. `<window>` is a
+whole number of days or hours: `14d`, `36h`. It runs from 1 hour to 3650 days.
+A target cannot list two `tls:` checks with the same port and window: `tls:443`
+and `tls:443|7d`, or `tls:443|14d` and `tls:443|336h`, fail to load as duplicate
+checks, and so do two severities on one port and window.
+
+`tls:<port>|<window>|<severity>` also sets the severity, `warn` or `page`, of a
+`target.down` this check trips because the leaf expires inside the window. It
+takes precedence over the target's `severity` and its route's. Every other
+failure of the check takes the target's or route's severity as usual: a refused
+or timed-out connection, a chain or name that does not verify, and a leaf that
+has already expired or is not yet valid. Those failures do not depend on the
+window, so every tier on the port fails alike and the target opens one incident
+at its own severity. To set a severity with the default window, write
+`tls:443|7d|warn`. Two checks on one port with different windows are different
+checks, so a target can carry `tls:443|14d|warn` and `tls:443|3d|page`; see
+[Warn before a certificate pages](../how-to/tls-expiry-tiers.md). Only `tls:`
+checks take a severity.
+
 The verified name is the owning peer's DNS name when `addr` is that peer's
 Tailscale IP, its short name, or its full MagicDNS name. A subnet route does
 not supply the name. Address a Service or Serve endpoint that is not a peer by
@@ -112,7 +131,7 @@ its full `name.tailnet.ts.net` name. A short name with no matching peer is
 used as written, with one trailing dot removed.
 
 The check passes when the handshake succeeds and the leaf's `NotAfter` is at
-least 7 days after the check. A leaf that expires sooner fails with
+least the window (7 days by default) after the check. A leaf that expires sooner fails with
 `certificate expires` and the expiry time in UTC. Chain and hostname checks
 use the system roots. With `insecure_tls: true`, those checks are skipped and
 the leaf dates still apply. The check does not consult a CRL or OCSP.

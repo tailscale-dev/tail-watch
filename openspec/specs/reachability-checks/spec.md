@@ -166,8 +166,9 @@ collector, matching a peer SHALL be skipped and the name rules above still
 apply. A status failure SHALL NOT by itself fail the check.
 
 The check SHALL pass only when the handshake and verification succeed and the
-leaf certificate's `NotAfter` is at least 7 times 24 hours after the current
-time. It SHALL fail when the leaf's `NotBefore` is after the current time.
+leaf certificate's `NotAfter` is at least the check's window after the current
+time. The window SHALL be the `<window>` of `tls:<port>|<window>`, and 7 times 24
+hours when the check names none. It SHALL fail when the leaf's `NotBefore` is after the current time.
 With `insecure_tls: true` the check SHALL skip chain and hostname verification
 and SHALL still enforce those leaf dates, and SHALL fail when the server
 presents no certificate. The check SHALL NOT fetch a CRL or an OCSP response.
@@ -176,8 +177,11 @@ On expiry the error SHALL contain the text `certificate expires` and the leaf
 `NotAfter` in RFC3339, and SHALL name the leaf by its first DNS SAN, or by its
 subject when it has no DNS SAN. On a not-yet-valid leaf the error SHALL contain
 the text `certificate is not valid before` and the leaf `NotBefore` in RFC3339.
-The result's check name SHALL be the `tls:<port>` string. Latency SHALL be the
-time to finish the handshake.
+The result's check name SHALL be the check string as configured, such as
+`tls:443` or `tls:443|14d|warn`. Latency SHALL be the
+time to finish the handshake. The `|<severity>` of `tls:<port>|<window>|<severity>`
+SHALL apply only to an expiry failure of a leaf whose `NotAfter` is still after the
+current time; every other failure SHALL carry no check severity.
 
 #### Scenario: Certificate valid for longer than 7 days
 
@@ -244,3 +248,22 @@ time to finish the handshake.
   `web.example.ts.net`, and the leaf is valid for that name with `NotAfter`
   30 days away
 - **THEN** the check passes without reading tailnet status
+
+#### Scenario: Per-check window
+
+- **WHEN** the leaf `NotAfter` is 10 days after the current time and the target
+  has `tls:443|14d|warn` and `tls:443|3d|page`
+- **THEN** `tls:443|14d|warn` fails with an error containing `certificate expires`
+  and `tls:443|3d|page` passes
+
+#### Scenario: Only a valid leaf inside the window carries the check severity
+
+- **WHEN** `tls:443|14d|warn` fails because the leaf expires in 10 days, and
+  later because the port refuses the connection, and later because the leaf
+  expired an hour ago with `insecure_tls: true`
+- **THEN** only the first failure carries severity `warn`
+
+#### Scenario: Window in hours is inclusive
+
+- **WHEN** the leaf `NotAfter` is exactly 240 hours after the current time
+- **THEN** `tls:443|240h` passes and `tls:443|241h` fails

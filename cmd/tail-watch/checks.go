@@ -37,8 +37,9 @@ const (
 
 	icmpPermissionMsg = "cannot open an ICMP socket: set net.ipv4.ping_group_range or grant CAP_NET_RAW"
 
-	// tlsExpiryWindow is how far out a leaf must remain valid. A leaf inside
-	// this window fails even though clients still accept it.
+	// tlsExpiryWindow is how far out a leaf must remain valid when a tls:
+	// check names no window. A leaf inside the window fails even though
+	// clients still accept it.
 	tlsExpiryWindow = 7 * 24 * time.Hour
 )
 
@@ -76,11 +77,7 @@ func parseCheck(s string) (check, error) {
 	case s == checkTSPing:
 		return tspingCheck{}, nil
 	case strings.HasPrefix(s, "tls:"):
-		port, err := parsePort(strings.TrimPrefix(s, "tls:"), "TLS")
-		if err != nil {
-			return nil, err
-		}
-		return tlsCheck{port: port, clock: nil, resolver: nil, roots: nil}, nil
+		return parseTLSCheck(strings.TrimPrefix(s, "tls:"))
 	case strings.HasPrefix(s, "tcp:"):
 		port, err := parsePort(strings.TrimPrefix(s, "tcp:"), "TCP")
 		if err != nil {
@@ -208,15 +205,109 @@ func (c tcpCheck) Run(ctx context.Context, env netEnv, t *Target) (Result, error
 }
 
 type tlsCheck struct {
-	port     int
-	clock    tstime.Clock
-	resolver *tsResolver
+	port int
+	// window is how far out the leaf must remain valid. windowRaw is the
+	// window as written, empty for the default.
+	window    time.Duration
+	windowRaw string
+	severity  Severity
+	clock     tstime.Clock
+	resolver  *tsResolver
 	// roots is the test trust pool. Nil uses the system roots.
 	roots *x509.CertPool
 }
 
-func (c tlsCheck) String() string { return fmt.Sprintf("tls:%d", c.port) }
-func (c tlsCheck) Kind() string   { return checkTLS }
+func (c tlsCheck) String() string {
+	out := fmt.Sprintf("tls:%d", c.port)
+	if c.windowRaw != "" {
+		out += "|" + c.windowRaw
+	}
+	if c.severity != "" {
+		out += "|" + string(c.severity)
+	}
+	return out
+}
+
+func (c tlsCheck) Kind() string { return checkTLS }
+
+// probeKey is what makes two of a target's checks the same probe. A tls:
+// check is its port and effective window: tls:443, tls:443|7d and
+// tls:443|168h probe alike, and two severities on one port and window always
+// fail together. Every other check is its string.
+func probeKey(c check) string {
+	if t, ok := c.(tlsCheck); ok {
+		return fmt.Sprintf("tls:%d|%s", t.port, t.expiryWindow())
+	}
+	return c.String()
+}
+
+// severityFor is the severity a failure with err carries: the check's own,
+// but only for a leaf that is still valid and expires inside the window. That
+// is the only failure a shorter window does not also produce, so a refused
+// dial or a broken chain fails every tier alike and takes the target's
+// severity, and a target whose tiers fail together opens one incident.
+func (c tlsCheck) severityFor(err error) Severity {
+	var expiry *certExpiryError
+	if !errors.As(err, &expiry) || expiry.expired {
+		return ""
+	}
+	return c.severity
+}
+
+const (
+	tlsDay = 24 * time.Hour
+	// maxTLSWindow bounds a window so that now plus the window cannot overflow.
+	maxTLSWindow = 3650 * tlsDay
+)
+
+// parseTLSCheck parses the part of tls:<port>[|<window>[|<severity>]] after
+// the prefix. The window is a whole number of days (d) or hours (h).
+func parseTLSCheck(rest string) (check, error) {
+	portStr, opts, hasOpts := strings.Cut(rest, "|")
+	port, err := parsePort(portStr, "TLS")
+	if err != nil {
+		return nil, err
+	}
+	c := tlsCheck{
+		port: port, window: tlsExpiryWindow, windowRaw: "", severity: "",
+		clock: nil, resolver: nil, roots: nil,
+	}
+	if !hasOpts {
+		return c, nil
+	}
+	windowStr, sevStr, hasSev := strings.Cut(opts, "|")
+	if c.window, err = parseTLSWindow(windowStr); err != nil {
+		return nil, err
+	}
+	c.windowRaw = windowStr
+	if !hasSev {
+		return c, nil
+	}
+	switch Severity(sevStr) {
+	case SeverityPage, SeverityWarn:
+		c.severity = Severity(sevStr)
+		return c, nil
+	case SeverityInfo:
+	default:
+	}
+	return nil, fmt.Errorf("invalid TLS severity %q: must be page or warn", sevStr)
+}
+
+func parseTLSWindow(s string) (time.Duration, error) {
+	digits, unit := s, time.Duration(0)
+	switch {
+	case strings.HasSuffix(s, "d"):
+		digits, unit = strings.TrimSuffix(s, "d"), tlsDay
+	case strings.HasSuffix(s, "h"):
+		digits, unit = strings.TrimSuffix(s, "h"), time.Hour
+	}
+	n, err := strconv.Atoi(digits)
+	if unit == 0 || err != nil || strings.TrimLeft(digits, "0123456789") != "" ||
+		n < 1 || time.Duration(n) > maxTLSWindow/unit {
+		return 0, fmt.Errorf("invalid TLS window %q: want a whole number of days or hours, such as 14d or 36h", s)
+	}
+	return time.Duration(n) * unit, nil
+}
 
 func (c tlsCheck) Run(ctx context.Context, env netEnv, t *Target) (Result, error) {
 	res := Result{Target: t, Check: c.String(), Kind: c.Kind(),
@@ -248,7 +339,7 @@ func (c tlsCheck) Run(ctx context.Context, env netEnv, t *Target) (Result, error
 	res.Latency = time.Since(start)
 	var leafErr error
 	if err == nil {
-		leafErr = checkLeaf(conn.ConnectionState().PeerCertificates, c.now())
+		leafErr = checkLeaf(conn.ConnectionState().PeerCertificates, c.now(), c.expiryWindow())
 	}
 	if cerr := conn.Close(); cerr != nil {
 		//nolint:sloglint // Checks use the CLI-configured process logger.
@@ -272,6 +363,13 @@ func (c tlsCheck) bind(clock tstime.Clock, resolver *tsResolver) check {
 		c.resolver = resolver
 	}
 	return c
+}
+
+func (c tlsCheck) expiryWindow() time.Duration {
+	if c.window <= 0 {
+		return tlsExpiryWindow
+	}
+	return c.window
 }
 
 func (c tlsCheck) now() time.Time {
@@ -302,6 +400,7 @@ type leafDateError interface {
 type certExpiryError struct {
 	notAfter time.Time
 	name     string
+	expired  bool
 }
 
 func (*certExpiryError) leafDate() {}
@@ -321,7 +420,7 @@ func (e *certNotYetValidError) Error() string {
 	return fmt.Sprintf("certificate is not valid before %s: %s", e.notBefore.UTC().Format(time.RFC3339), e.name)
 }
 
-func checkLeaf(certs []*x509.Certificate, now time.Time) error {
+func checkLeaf(certs []*x509.Certificate, now time.Time, window time.Duration) error {
 	if len(certs) == 0 || certs[0] == nil {
 		return errors.New("server presented no certificate")
 	}
@@ -330,8 +429,8 @@ func checkLeaf(certs []*x509.Certificate, now time.Time) error {
 	if leaf.NotBefore.After(now) {
 		return &certNotYetValidError{notBefore: leaf.NotBefore, name: name}
 	}
-	if leaf.NotAfter.Before(now.Add(tlsExpiryWindow)) {
-		return &certExpiryError{notAfter: leaf.NotAfter, name: name}
+	if leaf.NotAfter.Before(now.Add(window)) {
+		return &certExpiryError{notAfter: leaf.NotAfter, name: name, expired: !leaf.NotAfter.After(now)}
 	}
 	return nil
 }

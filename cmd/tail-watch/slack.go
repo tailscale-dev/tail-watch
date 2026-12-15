@@ -156,6 +156,17 @@ func slackLine(ev Event, statusURL string) (string, string) {
 	case EventDown:
 		return slackDown(ev, link, name)
 	case EventRecovered:
+		if ev.Reason == reasonEscalated {
+			after := humanDuration(secondsOf(ev.DurationSeconds))
+			return fmt.Sprintf(
+					"%s ESCALATED %s %s after %s, see the next alert",
+					slackWarnMarker, link, slackCheckRich(ev.Check), after,
+				),
+				fmt.Sprintf(
+					"%s ESCALATED %s %s after %s, see the next alert",
+					slackWarnMarker, name, slackEscape(ev.Check), after,
+				)
+		}
 		tail := "%s RECOVERED %%s %s after %s%s"
 		after := humanDuration(secondsOf(ev.DurationSeconds))
 		return fmt.Sprintf(fmt.Sprintf(tail, slackGreenCircle, slackCheckRich(ev.Check), after, removedNote(ev)), link),

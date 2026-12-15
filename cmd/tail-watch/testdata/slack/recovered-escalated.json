@@ -1,0 +1,21 @@
+{
+  "text": ":warning: ESCALATED nyc-nas tls:443|14d|warn after 13m30s, see the next alert",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": ":warning: ESCALATED nyc-nas tls:443|14d|warn after 13m30s, see the next alert"
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "monitor-nyc · 2026-04-02 14:14 UTC"
+        }
+      ]
+    }
+  ]
+}

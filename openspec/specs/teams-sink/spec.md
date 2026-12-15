@@ -68,7 +68,9 @@ payload `layer` value (`unrouted`, `control`, `tunnel`, `lan` or `service`).
 An implicit target's name SHALL be followed by `(learned)`. The down headline
 SHALL use Adaptive Card color `Attention`. A `target.recovered` card SHALL
 read `RECOVERED <target> <check> after <duration>` and SHALL use color
-`Good`. A `target.down` with dependents SHALL add "and N targets behind it"
+`Good`, except that one with `"reason": "escalated"` SHALL read
+`ESCALATED <target> <check> after <duration>, see the next alert` in color
+`Warning`. A `target.down` with dependents SHALL add "and N targets behind it"
 and list up to 10 dependent names. A `target.flapping` card SHALL show
 `FLAPPING`, the target and the check, in color `Warning`. A
 `collector.started` card SHALL show that tail-watch started and the collector
@@ -104,6 +106,12 @@ because Teams renders a single `\n` as a space.
   is rendered with Teams markdown
 - **THEN** the address, the error and the down-since line each show on their
   own line
+
+#### Scenario: Escalated close
+
+- **WHEN** an incident for `nyc-nas` closes with `"reason": "escalated"`
+- **THEN** the card text includes `ESCALATED`, `nyc-nas` and `see the next alert`,
+  and the headline color is `Warning`
 
 ### Requirement: Untrusted text
 

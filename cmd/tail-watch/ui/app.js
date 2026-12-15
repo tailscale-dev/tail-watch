@@ -411,7 +411,7 @@ function updateRouteHint() {
 // --- check conversion: pure, no DOM; ui_checks_test.go runs this block ---
 
 function blankCheck(type) {
-  return { type, scheme: "http", port: "", path: "/", text: "", raw: "" };
+  return { type, scheme: "http", port: "", path: "/", text: "", raw: "", window: "", severity: "" };
 }
 
 function bracketed(addr) {
@@ -431,8 +431,13 @@ function checkToString(row, addr) {
     case "tsping":
       return row.type;
     case "tcp":
-    case "tls":
-      return `${row.type}:${row.port.trim()}`;
+      return `tcp:${row.port.trim()}`;
+    case "tls": {
+      // A severity needs a window before it, so it brings the default 7d.
+      const window = row.window.trim() === "" && row.severity !== "" ? "7d" : row.window.trim();
+      const tail = (window === "" ? "" : `|${window}`) + (row.severity === "" ? "" : `|${row.severity}`);
+      return `tls:${row.port.trim()}${tail}`;
+    }
     case "http": {
       const port = row.port.trim();
       const path = row.path.trim().startsWith("/") ? row.path.trim() : `/${row.path.trim()}`;
@@ -449,8 +454,10 @@ function checkToString(row, addr) {
 // that keeps the raw string.
 function checkFromString(s, addr) {
   if (s === "icmp" || s === "tsping") return blankCheck(s);
-  const port = /^(tcp|tls):(\d{1,5})$/.exec(s);
-  if (port) return { ...blankCheck(port[1]), port: port[2] };
+  const tcp = /^tcp:(\d{1,5})$/.exec(s);
+  if (tcp) return { ...blankCheck("tcp"), port: tcp[1] };
+  const tls = /^tls:(\d{1,5})(?:\|(\d+[dh])(?:\|(warn|page))?)?$/.exec(s);
+  if (tls) return { ...blankCheck("tls"), port: tls[1], window: tls[2] ?? "", severity: tls[3] ?? "" };
   const http = /^http:(https?):\/\/(\[[^\]/?#|]+\]|[^/:?#|[\]]+)(?::(\d+))?(\/[^#|]*)?(?:\|([\s\S]*))?$/.exec(s);
   if (http && normalHost(http[2]) === normalHost(addr)) {
     return { ...blankCheck("http"), scheme: http[1], port: http[3] ?? "", path: http[4] ?? "", text: http[5] ?? "" };
@@ -661,9 +668,22 @@ function checkRowEl(row, i) {
     renderChecks(i);
   });
   box.append(type);
-  if (row.type === "tcp" || row.type === "tls") {
-    const placeholder = row.type === "tls" ? "443" : "445";
-    box.append(checkInput(row, i, "check-port", "port", "port", { inputmode: "numeric", placeholder }));
+  if (row.type === "tcp") {
+    box.append(checkInput(row, i, "check-port", "port", "port", { inputmode: "numeric", placeholder: "445" }));
+  } else if (row.type === "tls") {
+    const severity = el("select", { class: "check-severity", "aria-label": `Check ${i + 1} severity` },
+      el("option", { value: "", text: "monitor severity" }),
+      el("option", { value: "warn", text: "warn" }),
+      el("option", { value: "page", text: "page" }));
+    severity.value = row.severity;
+    severity.addEventListener("change", () => {
+      row.severity = severity.value;
+    });
+    box.append(
+      checkInput(row, i, "check-port", "port", "port", { inputmode: "numeric", placeholder: "443" }),
+      checkInput(row, i, "check-window", "expiry window", "window", { placeholder: "7d", title: "Fail when the certificate expires within this many days (d) or hours (h)" }),
+      severity,
+    );
   } else if (row.type === "http") {
     const scheme = el("select", { class: "check-scheme", "aria-label": `Check ${i + 1} scheme` },
       el("option", { value: "http", text: "http" }), el("option", { value: "https", text: "https" }));

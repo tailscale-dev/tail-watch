@@ -11,6 +11,16 @@
   Tailscale IP, a short name and a `*.ts.net` name all work. `insecure_tls` skips chain and
   name verification but still checks the leaf dates. The monitor UI has a TLS certificate
   row. See [Checks](docs/reference/checks.md).
+- A `tls:` check takes an expiry window and a severity: `tls:443|14d|warn` and
+  `tls:443|3d|page` on one target warn at 14 days and page at 3. A check's severity
+  applies only when the leaf expires inside its window; an unreachable server or a
+  certificate that does not verify takes the target's severity, so it pages once. While
+  a target is `DOWN`, a failure with a higher severity escalates the incident: a
+  `target.recovered` with `"reason": "escalated"` closes it and a new `target.down`
+  opens at the higher severity. Two `tls:` checks on one target with the same port and
+  window, such as `tls:443` and `tls:443|7d`, are rejected as duplicates. The monitor
+  UI's TLS row has window and severity fields. See
+  [Warn before a certificate pages](docs/how-to/tls-expiry-tiers.md).
 
 ### Changed
 

@@ -1,0 +1,180 @@
+package main
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+)
+
+func tieredTransition(t *testing.T, seq uint64, from State, name string, at time.Time) Transition {
+	t.Helper()
+	tr := downTransition(seq, at)
+	tr.From = from
+	tr.Check = name
+	tr.Err = expiringLeaf()
+	tr.Target.Checks = []check{mustCheck(t, warnTier), mustCheck(t, pageTier)}
+	return tr
+}
+
+func deliveredEvents(t *testing.T, f *fakeSink) []Event {
+	t.Helper()
+	var out []Event
+	for _, c := range f.snapshot() {
+		var body struct {
+			Events []Event `json:"events"`
+		}
+		if err := json.Unmarshal(c.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, body.Events...)
+	}
+	return out
+}
+
+func escalationHarness(t *testing.T) *notifyHarness {
+	t.Helper()
+	pager := testSink("pager")
+	pager.MinSeverity = SeverityPage
+	h := newHarness(t, harnessOpts{
+		sinks: []SinkConfig{testSink("all"), pager}, stateDir: "", tags: nil, intake: 0, scripts: nil, clock: nil,
+	})
+	h.start(t)
+	return h
+}
+
+func TestNotifierEscalation(t *testing.T) {
+	t.Parallel()
+	h := escalationHarness(t)
+	now := h.clock.Now()
+	h.n.ObserveTransition(tieredTransition(t, 1, StateUp, warnTier, now))
+	h.n.ObserveTransition(tieredTransition(t, 2, StateDown, warnTier, now))
+	h.n.ObserveTransition(tieredTransition(t, 3, StateDown, pageTier, now))
+	h.n.ObserveTransition(tieredTransition(t, 4, StateDown, warnTier, now))
+	up := upTransition(5, now)
+	up.Target.Checks = []check{mustCheck(t, warnTier), mustCheck(t, pageTier)}
+	h.n.ObserveTransition(up)
+
+	all := h.sinks["all"]
+	eventually(t, func() bool { return all.callCount() == 4 })
+	got := deliveredEvents(t, all)
+	warnDown, closed, pageDown, rec := got[0], got[1], got[2], got[3]
+	if warnDown.Type != EventDown || warnDown.Severity != SeverityWarn || warnDown.Check != warnTier {
+		t.Fatalf("first down %+v", warnDown)
+	}
+	if closed.Type != EventRecovered || closed.Reason != reasonEscalated || closed.DownEventID != warnDown.ID ||
+		closed.Severity != SeverityWarn {
+		t.Fatalf("escalated close %+v", closed)
+	}
+	if pageDown.Type != EventDown || pageDown.Severity != SeverityPage || pageDown.Check != pageTier {
+		t.Fatalf("page down %+v", pageDown)
+	}
+	if rec.Type != EventRecovered || rec.Reason != "" || rec.DownEventID != pageDown.ID {
+		t.Fatalf("recovery %+v", rec)
+	}
+
+	pager := h.sinks["pager"]
+	eventually(t, func() bool { return pager.callCount() == 2 })
+	paged := deliveredEvents(t, pager)
+	if paged[0].ID != pageDown.ID || paged[1].ID != rec.ID {
+		t.Fatalf("pager got %+v", paged)
+	}
+}
+
+func TestEscalationReconciledFromSnapshot(t *testing.T) {
+	t.Parallel()
+	h := escalationHarness(t)
+	now := h.clock.Now()
+	h.n.ObserveTransition(tieredTransition(t, 1, StateUp, warnTier, now))
+	all := h.sinks["all"]
+	eventually(t, func() bool { return all.callCount() == 1 })
+	esc := tieredTransition(t, 2, StateDown, pageTier, now)
+	h.alert.setSnapshot(alertSnapshot{
+		Sequence: esc.Sequence, Name: esc.Target.Name, State: StateDown, Flapping: false,
+		Check: esc.Check, Layer: esc.Layer, Err: esc.Err, Since: esc.Since, At: esc.At,
+		Failures: esc.Failures, Path: esc.Path, DownSince: esc.DownSince, Removed: false, Dirty: false,
+		Target: esc.Target,
+	})
+	h.clock.Advance(reconcileInterval)
+	eventually(t, func() bool { return all.callCount() == 3 })
+	got := deliveredEvents(t, all)
+	if got[1].Reason != reasonEscalated || got[2].Severity != SeverityPage {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// A restored warn incident stays warn through a dirty reconcile, whose snapshot
+// names no tripping check, and escalates when the page tier fails.
+func TestRestoredWarnIncidentEscalates(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	seedOpenIncident(t, dir, tieredTransition(t, 1, StateUp, warnTier, testNow()))
+
+	nas := alertTarget("nyc-nas", warnTier, pageTier)
+	an := newAlertedNotifier(t, dir, []*Target{nas})
+	an.n.restoreOpen(map[string]bool{"nyc-nas": true}, an.al, nil)
+	an.start(t)
+	an.al.MarkDirty("nyc-nas")
+	an.clock.Advance(reconcileInterval)
+	eventually(t, func() bool {
+		for _, snap := range an.al.Snapshots() {
+			if snap.Name == "nyc-nas" {
+				return !snap.Dirty && snap.Check == ""
+			}
+		}
+		return false
+	})
+	failTier(an.al, nas, warnTier, layerService, 3)
+	time.Sleep(50 * time.Millisecond)
+	f := an.sinks["a"]
+	if got := targetEvents(t, f); len(got) != 0 {
+		t.Fatalf("deliveries before the page tier failed, want none: %+v", got)
+	}
+
+	failTier(an.al, nas, pageTier, layerService, 3)
+	eventually(t, func() bool { return len(targetEvents(t, f)) == 2 })
+	got := targetEvents(t, f)
+	if got[0].Reason != reasonEscalated || got[1].Type != EventDown || got[1].Severity != SeverityPage {
+		t.Fatalf("got %+v", got)
+	}
+	recoverTarget(an.al, nas)
+	eventually(t, func() bool { return len(targetEvents(t, f)) == 3 })
+	if rec := targetEvents(t, f)[2]; rec.Type != EventRecovered || rec.DownEventID != got[1].ID {
+		t.Fatalf("recovery %+v, want one resolving %s", rec, got[1].ID)
+	}
+}
+
+// A warn tier whose port then closes fails with the target's severity, so the
+// warn incident escalates to a page on the same check. The alerter and the
+// notifier must rank the same failure, or the notifier refuses the candidate.
+func TestWarnTierPortClosedPages(t *testing.T) {
+	t.Parallel()
+	nas := alertTarget("nyc-nas", warnTier)
+	an := newAlertedNotifier(t, t.TempDir(), []*Target{nas})
+	an.start(t)
+	pass(an.al, nas)
+	failTier(an.al, nas, warnTier, layerService, 3)
+	f := an.sinks["a"]
+	eventually(t, func() bool { return len(targetEvents(t, f)) == 1 })
+	if got := targetEvents(t, f)[0]; got.Type != EventDown || got.Severity != SeverityWarn {
+		t.Fatalf("first down %+v", got)
+	}
+	failN(an.al, nas, warnTier, layerService, 1)
+	eventually(t, func() bool { return len(targetEvents(t, f)) == 3 })
+	got := targetEvents(t, f)
+	if got[1].Reason != reasonEscalated || got[2].Type != EventDown || got[2].Severity != SeverityPage ||
+		got[2].Check != warnTier {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// targetEvents is every delivered event about a target, in order.
+func targetEvents(t *testing.T, f *fakeSink) []Event {
+	t.Helper()
+	var out []Event
+	for _, e := range deliveredEvents(t, f) {
+		if e.Target != nil {
+			out = append(out, e)
+		}
+	}
+	return out
+}

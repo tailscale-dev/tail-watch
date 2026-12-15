@@ -690,3 +690,118 @@ func TestUIBrowserProbeEscapeDeclines(t *testing.T) {
 		t.Fatalf("an escaped confirmation created %v", got)
 	}
 }
+
+// A TLS row with a window and a severity saves the tiered check string.
+func TestUIBrowserTLSWindowAndSeverity(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, window, severity, want string
+	}{
+		{"default", "", "", "tls:443"},
+		{"window", "14d", "", "tls:443|14d"},
+		{"window and severity", "3d", "page", "tls:443|3d|page"},
+		{"severity alone keeps the default window", "", "warn", "tls:443|7d|warn"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			page := uiPage(t, uiPeers())
+			probe := probeOK
+			stubProbe(t, page, &probe)
+			startAdd(t, page, "web", "10.20.0.50")
+			i := addCheck(t, page, "tls")
+			fillRow(t, page, i, "port", "443")
+			fillRow(t, page, i, "window", tc.window)
+			choose(t, checkRowLoc(page, i).Locator(".check-severity"), tc.severity)
+			save(t, page)
+			wantSaved(t, page, "web", tc.want)
+		})
+	}
+}
+
+// Editing a monitor with tiered TLS checks shows each tier in its fields and
+// saves the same strings back.
+func TestUIBrowserTLSTiersEditRoundTrip(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	probe := probeOK
+	stubProbe(t, page, &probe)
+	startAdd(t, page, "web", "10.20.0.50")
+	for _, tier := range [][2]string{{"14d", "warn"}, {"3d", "page"}} {
+		i := addCheck(t, page, "tls")
+		fillRow(t, page, i, "port", "443")
+		fillRow(t, page, i, "window", tier[0])
+		choose(t, checkRowLoc(page, i).Locator(".check-severity"), tier[1])
+	}
+	save(t, page)
+	wantSaved(t, page, "web", "tls:443|14d|warn", "tls:443|3d|page")
+
+	if err := page.Locator(`button[aria-label="Edit web"]`).Click(); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range [][2]string{{"14d", "warn"}, {"3d", "page"}} {
+		row := checkRowLoc(page, i)
+		if typ, _ := row.Locator(".check-type").InputValue(); typ != "tls" {
+			t.Fatalf("row %d type = %q, want tls", i, typ)
+		}
+		if w, _ := row.Locator(".check-window").InputValue(); w != want[0] {
+			t.Errorf("row %d window = %q, want %q", i, w, want[0])
+		}
+		if s, _ := row.Locator(".check-severity").InputValue(); s != want[1] {
+			t.Errorf("row %d severity = %q, want %q", i, s, want[1])
+		}
+	}
+	choose(t, checkRowLoc(page, 1).Locator(".check-severity"), "warn")
+	save(t, page)
+	want := []string{"tls:443|14d|warn", "tls:443|3d|warn"}
+	eventually(t, func() bool { return slices.Equal(savedChecks(t, page, "web"), want) })
+}
+
+// A window the collector rejects is reported on its row.
+func TestUIBrowserTLSBadWindowReportedOnItsRow(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	startAdd(t, page, "web", "10.20.0.50")
+	addCheck(t, page, "icmp")
+	i := addCheck(t, page, "tls")
+	fillRow(t, page, i, "port", "443")
+	fillRow(t, page, i, "window", "2w")
+	save(t, page)
+	row := checkRowLoc(page, i)
+	if err := row.Locator(".check-error").WaitFor(); err != nil {
+		t.Fatal(err)
+	}
+	if msg, _ := row.Locator(".check-error").TextContent(); !strings.Contains(msg, "invalid TLS window") {
+		t.Errorf("row error = %q", msg)
+	}
+	if got := savedChecks(t, page, "web"); got != nil {
+		t.Errorf("rejected save created %v", got)
+	}
+}
+
+func TestUIBrowserTLSEquivalentRowsRejected(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	startAdd(t, page, "web", "10.20.0.50")
+	addCheck(t, page, "icmp")
+	first := addCheck(t, page, "tls")
+	fillRow(t, page, first, "port", "443")
+	second := addCheck(t, page, "tls")
+	fillRow(t, page, second, "port", "443")
+	fillRow(t, page, second, "window", "7d")
+	save(t, page)
+	row := checkRowLoc(page, second)
+	if err := row.Locator(".check-error").WaitFor(); err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := row.Locator(".check-error").TextContent()
+	if !strings.Contains(msg, `duplicate check "tls:443|7d": it probes the same as "tls:443"`) {
+		t.Errorf("row error = %q", msg)
+	}
+	if n := countOf(t, page.Locator(".check-row.invalid")); n != 1 {
+		t.Errorf("%d rows marked invalid, want 1", n)
+	}
+	if got := savedChecks(t, page, "web"); got != nil {
+		t.Errorf("rejected save created %v", got)
+	}
+}

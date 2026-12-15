@@ -13,8 +13,8 @@ not know. Fields that do not apply are omitted, never sent as `null`.
 
 | `type` | `severity` | Sent when |
 | --- | --- | --- |
-| `target.down` | The route's `severity` when the target sets `route`, otherwise the target's `severity`: `page` or `warn` | A target goes `DOWN` and has no open incident. |
-| `target.recovered` | The severity of the down it resolves | A target with an open incident returns to `UP`, or the target is removed. |
+| `target.down` | The tripping check's severity when it sets one for that failure (a `tls:` leaf expiring inside its window), else the route's `severity` when the target sets `route`, otherwise the target's `severity`: `page` or `warn` | A target goes `DOWN` and has no open incident, or a check with a higher severity fails while it is `DOWN` (an escalation). |
+| `target.recovered` | The severity of the down it resolves | A target with an open incident returns to `UP`, the target is removed, or the incident escalates. |
 | `target.flapping` | `warn` | A target crosses `flap_limit` state changes within `flap_window`. |
 | `collector.started` | `info` | Once, after every target and check has a first result. |
 | `test` | `info` | Only from `tail-watch notify-test`. |
@@ -29,6 +29,17 @@ A target that names a route takes that route's severity for `target.down`.
 on its down, so a route edit during the incident does not change the recovery.
 `collector.started` and `test` ignore routes. The route name is not a payload
 field.
+
+A `tls:` check can set its own severity, such as `tls:443|3d|page`, which applies
+when the leaf expires inside the check's window; any other failure of the check
+takes the route's or target's severity. While a target is `DOWN`, a check at
+`fail_threshold` whose latest failure carries a severity above the open
+incident's escalates it, even when it is the check that tripped: a
+`target.recovered` with `"reason": "escalated"` closes the open incident, and a
+new `target.down` at the higher severity opens the next one. Each goes to the
+sinks its own routing selects, so a sink with `min_severity: page` sees only the
+page and its recovery. An incident never
+drops to a lower severity before the target recovers.
 
 ## Fields
 
@@ -62,7 +73,7 @@ field.
 | `dependents` | array of strings | down, recovered | Targets suppressed behind this one. Empty array when none. |
 | `duration_seconds` | integer | recovered | Seconds from `since` to the recovery. |
 | `down_event_id` | string | recovered | The `id` of the `target.down` it resolves. |
-| `reason` | string | recovered, when set | `removed` when the target was deleted or edited while `DOWN`, rather than recovered. |
+| `reason` | string | recovered, when set | `removed` when the target was deleted or edited while `DOWN`, rather than recovered. `escalated` when a higher-severity `target.down` replaced the incident. |
 
 `collector.started` and `test` carry only `version`, `id`, `type`, `severity`,
 `time`, `collector`, and `late` when applicable. `target.recovered` has no `layer`.
@@ -145,7 +156,9 @@ A learned router adds `"implicit": true` inside `target`.
 ```
 
 When the target was removed instead of recovering, the event also carries
-`"reason": "removed"`.
+`"reason": "removed"`. When the incident escalated, it carries
+`"reason": "escalated"`, and the next `target.down` for the target is the
+higher-severity incident.
 
 ### `collector.started` and `test`
 

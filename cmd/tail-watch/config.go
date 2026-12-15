@@ -601,7 +601,7 @@ func resolveChecks(errs *[]error, loc string, rawChecks []string, t *Target, loc
 		return false
 	}
 	ok := true
-	seenChk := map[string]struct{}{}
+	seenChk := map[string]string{}
 	for j, rawChk := range rawChecks {
 		c, err := parseCheck(rawChk)
 		if err != nil {
@@ -612,13 +612,19 @@ func resolveChecks(errs *[]error, loc string, rawChecks []string, t *Target, loc
 			)
 			continue
 		}
-		if _, dup := seenChk[c.String()]; dup {
+		key := probeKey(c)
+		if first, dup := seenChk[key]; dup {
+			same := ""
+			if first != c.String() {
+				same = fmt.Sprintf(": it probes the same as %q", first)
+			}
 			*errs = append(
 				*errs,
-				fmt.Errorf("%s.checks[%d]: target %s: duplicate check %q", loc, j, targetLabel(*t), c.String()),
+				fmt.Errorf("%s.checks[%d]: target %s: duplicate check %q%s", loc, j, targetLabel(*t), c.String(), same),
 			)
+		} else {
+			seenChk[key] = c.String()
 		}
-		seenChk[c.String()] = struct{}{}
 		if c.Kind() == checkTSPing && (t.Network == NetworkLocal || localOnly) {
 			msg := "tsping is not valid for network local"
 			if localOnly {
