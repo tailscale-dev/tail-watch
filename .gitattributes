@@ -1,0 +1,6 @@
+# Check text files out with LF on every platform. Tests compare README.md,
+# golden files and docs byte for byte, and fail on a CRLF checkout.
+* text=auto eol=lf
+
+# Vendored renderer files stay byte for byte as upstream ships them.
+cmd/tail-watch/testdata/teams/render/** -text
