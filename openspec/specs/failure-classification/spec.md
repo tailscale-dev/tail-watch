@@ -25,25 +25,14 @@ SHALL be preserved.
 
 ### Requirement: Layer decision order
 
-For a `network: local` failing result, the classifier SHALL use device evidence
-to choose `service` or `lan` (steps 4 and 5 below), without consulting tailnet
-presence, routes or disco probes.
+For a `network: tailnet` failing result, the classifier SHALL decide the layer from the
+bottom up and stop at the first match:
 
-For a `network: tailnet` failing result, the classifier SHALL decide the layer from the bottom up
-and stop at the first match:
-
-1. `unrouted`: the target's handling node is unknown: there is no learned
-   handler and no peer owns or routes the address. An explicit suppression
-   parent does not prove a tailnet handler exists.
+1. `unrouted`: the target's handling node is unknown.
 2. `control`: presence reports the handling node as known and offline.
 3. `tunnel`: a disco ping to the handling node fails.
-4. `service`: the device demonstrably answered. Either the failure is a TCP
-   refusal, an HTTP status or body mismatch, or a TLS error, or an ICMP echo to
-   the device succeeds.
+4. `service`: the device demonstrably answered.
 5. `lan`: the tunnel to the handling node works but the device does not answer.
-
-For a Tailscale-node target, the classifier SHALL use `service` where it would
-otherwise use `lan`, because there is no LAN behind it.
 
 #### Scenario: Router offline in control
 
@@ -63,6 +52,36 @@ otherwise use `lan`, because there is no LAN behind it.
   `nyc-router` succeeds
 - **THEN** the layer is `lan`
 
+#### Scenario: Presence unknown
+
+- **WHEN** the IPN bus is disconnected and `nyc-nas`'s `icmp` check fails
+- **THEN** the classifier does not choose `control` and continues with the
+  disco ping to decide between `tunnel` and `lan`
+
+### Requirement: Unknown handling node
+
+For a `network: tailnet` target, the classifier SHALL treat its handling node as
+unknown when there is no learned handler and no peer owns or routes the address. An
+explicit suppression parent SHALL NOT count as proof that a tailnet handler exists.
+
+#### Scenario: Missing handling node
+
+- **WHEN** `lab-pdu`'s address is not handled by any peer and its `icmp` check
+  fails
+- **THEN** the layer is `unrouted`
+
+#### Scenario: Explicit parent without a handler
+
+- **WHEN** `network: tailnet` target `lab-pdu` has an explicit parent, no learned handler, and no peer owns
+  or routes its address, and its `icmp` check fails
+- **THEN** the layer is `unrouted`
+
+### Requirement: Device answer evidence
+
+The classifier SHALL treat the device as having demonstrably answered when the
+failure is a TCP refusal, an HTTP status or body mismatch, or a TLS error, or when
+an ICMP echo to the device succeeds.
+
 #### Scenario: Port refused
 
 - **WHEN** `nyc-nas`'s `tcp:445` check fails with "connection refused" and the
@@ -75,23 +94,28 @@ otherwise use `lan`, because there is no LAN behind it.
   echo to `10.20.0.50` succeeds
 - **THEN** the layer is `service`
 
+### Requirement: Tailscale-node targets have no LAN layer
+
+For a Tailscale-node target, the classifier SHALL use `service` where it would
+otherwise use `lan`, because there is no LAN behind it.
+
 #### Scenario: Tailscale node service down
 
 - **WHEN** target `build-1` (a Tailscale node) fails `http:` and a disco ping to
   `build-1` succeeds
 - **THEN** the layer is `service`
 
-#### Scenario: Presence unknown
+### Requirement: Local network classification
 
-- **WHEN** the IPN bus is disconnected and `nyc-nas`'s `icmp` check fails
-- **THEN** the classifier does not choose `control` and continues with the
-  disco ping to decide between `tunnel` and `lan`
+For a `network: local` failing result, the classifier SHALL use device evidence to
+choose `service` or `lan` (steps 4 and 5 of the layer decision order), without
+consulting tailnet presence, routes or disco probes.
 
-#### Scenario: Missing handling node
+#### Scenario: Local target does not answer
 
-- **WHEN** `lab-pdu`'s address is not handled by any peer and its `icmp` check
-  fails
-- **THEN** the layer is `unrouted`
+- **WHEN** a `network: local` target's `icmp` check fails and the device does not
+  answer
+- **THEN** the layer is `lan`, and no presence lookup or disco ping is used
 
 ### Requirement: Failed tsping checks
 
@@ -117,22 +141,26 @@ per-key cache:
 - an ICMP result per target address
 
 A cached result SHALL be reused for 10 seconds or the triggering target's
-interval, whichever is shorter. At most one supplemental probe per key SHALL be
-in flight at a time, and concurrent callers SHALL wait for and share its
-result. A fresh passing result from the target's own `icmp` or `tsping` check
-SHALL be used in place of a supplemental probe.
-
-#### Scenario: Forty devices behind one router
-
-- **WHEN** 40 targets behind `nyc-router` fail within the same second
-- **THEN** exactly one disco ping to `nyc-router` is sent, and all 40 results
-  use its outcome
+interval, whichever is shorter.
 
 #### Scenario: Supplemental probes are not checks
 
 - **WHEN** a supplemental probe runs
 - **THEN** it does not appear as a check on the status page and does not
   change the prober result metrics
+
+### Requirement: Supplemental probe sharing
+
+At most one supplemental probe per key SHALL be in flight at a time, and
+concurrent callers SHALL wait for and share its result. A fresh passing result
+from the target's own `icmp` or `tsping` check SHALL be used in place of a
+supplemental probe.
+
+#### Scenario: Forty devices behind one router
+
+- **WHEN** 40 targets behind `nyc-router` fail within the same second
+- **THEN** exactly one disco ping to `nyc-router` is sent, and all 40 results
+  use its outcome
 
 ### Requirement: Path reporting
 

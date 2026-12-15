@@ -13,9 +13,7 @@ The collector SHALL serve the monitor UI at `/ui/` only when the UI is on, and S
 serve `/` as the prober status page whether or not it is on. When the UI is off,
 requests under `/ui/` and `/api/v1/` SHALL return 404 and change nothing. The UI SHALL be
 part of the binary and SHALL NOT load scripts, styles, fonts or other resources from any
-other origin. Responses under `/ui/` SHALL send a `Content-Security-Policy` that permits
-only same-origin resources (`default-src 'self'; base-uri 'none'; form-action 'self';
-frame-ancestors 'none'`), `X-Content-Type-Options: nosniff` and `Cache-Control: no-cache`.
+other origin.
 
 #### Scenario: UI off
 
@@ -32,6 +30,19 @@ frame-ancestors 'none'`), `X-Content-Type-Options: nosniff` and `Cache-Control: 
 
 - **WHEN** the page is loaded
 - **THEN** every request the page makes goes to the collector's own origin
+
+### Requirement: UI response headers
+
+When the UI is on, responses under `/ui/` SHALL send a `Content-Security-Policy` that
+permits only
+same-origin resources (`default-src 'self'; base-uri 'none'; form-action 'self';
+frame-ancestors 'none'`), `X-Content-Type-Options: nosniff` and `Cache-Control: no-cache`.
+
+#### Scenario: Page headers
+
+- **WHEN** `GET /ui/` is served with the UI on
+- **THEN** the response carries that `Content-Security-Policy`,
+  `X-Content-Type-Options: nosniff` and `Cache-Control: no-cache`
 
 ### Requirement: Monitor list
 
@@ -64,26 +75,8 @@ delete control.
 The page SHALL provide a form to add a monitor and to edit a UI-created one, covering
 `name`, `addr`, `site`, routing (a `route`, or a `severity` with no route), `parent`,
 `network`, `insecure_tls`, `checks`, `interval`, `timeout`, `fail_threshold`,
-`recover_threshold`, `flap_limit` and `flap_window`. The name field SHALL be read-only when editing. Server validation errors
-SHALL be shown next to the field they name. The parent field SHALL offer only monitors
-that have exactly one `icmp` or one `tsping` check.
-
-The `checks` field SHALL be a list of check rows, not text in the check syntax. The list
-SHALL start empty when the form opens to add a monitor. The operator SHALL add a row with
-an "Add check" control and remove any row with its own control. A row SHALL have a type of
-ICMP, TSPing, TCP, TLS, Node key expiry or HTTP. A TCP row and a TLS row SHALL each have a port. A TLS row and a Node key expiry row SHALL each
-have an optional expiry window and a severity of monitor severity, `warn` or `page`. An HTTP
-row SHALL have a scheme (`http` or `https`), an optional port, a path and an optional text
-the body must contain, and its host SHALL be taken from the address field when the form is
-submitted, with an IPv6 address in brackets. On submit the form SHALL send each row, in
-order and without dropping any, as the existing check string (`icmp`, `tsping`,
-`tcp:<port>`, `tls:<port>[|<window>[|<severity>]]`, `key-expiry[:<window>[|<severity>]]`,
-`http:<url>[|<text>]`), with a TLS or Node key expiry severity and no window sent as window `7d`. The form SHALL NOT reject an empty
-list itself: the server's validation SHALL decide. A server error that carries a row index
-SHALL be shown on that row, and one without an index SHALL be shown with the list. When
-editing, the form SHALL show the monitor's existing check strings as rows. A string that
-no row type can express, or an HTTP string whose host is not the address, SHALL be shown
-as a Custom row holding the raw string and SHALL be sent unchanged.
+`recover_threshold`, `flap_limit` and `flap_window`. The name field SHALL be read-only
+when editing. Server validation errors SHALL be shown next to the field they name.
 
 #### Scenario: Validation error shown per field
 
@@ -95,27 +88,40 @@ as a Custom row holding the raw string and SHALL be sent unchanged.
 - **WHEN** the operator edits an existing UI-created monitor
 - **THEN** the name field cannot be changed
 
+### Requirement: Parent field choices
+
+The form's parent field SHALL offer only monitors that have exactly one `icmp` or one
+`tsping` check.
+
+#### Scenario: Only reachability monitors offered as parent
+
+- **WHEN** monitor `lab-router` has the single check `icmp`, `lab-nas` has `tcp:445`,
+  and the operator opens the form to add a monitor
+- **THEN** the parent field offers `lab-router` and does not offer `lab-nas`
+
+### Requirement: Check rows
+
+The `checks` field SHALL be a list of check rows, not text in the check syntax. The list
+SHALL start empty when the form opens to add a monitor. The operator SHALL add a row with
+an "Add check" control and remove any row with its own control. A row SHALL have a type of
+ICMP, TSPing, TCP, TLS, Node key expiry or HTTP, except a Custom row (see "Check rows
+when editing"). A TCP row and a TLS row SHALL each have a port.
+
 #### Scenario: Form opens with no checks
 
 - **WHEN** the operator opens the form to add a monitor
 - **THEN** the checks list has no rows and an "Add check" control
-
-#### Scenario: Empty checks fail, then a check succeeds
-
-- **WHEN** the operator fills name and address, saves with no rows, then adds a TCP row
-  with port `445` and saves
-- **THEN** the first save creates nothing and shows the server's "checks must not be
-  empty" message with the list, and the second save creates the monitor with `tcp:445`
 
 #### Scenario: Remove a row
 
 - **WHEN** the operator adds two rows and removes the first
 - **THEN** only the second remains and is the one sent
 
-#### Scenario: Incomplete row is reported on its row
+### Requirement: HTTP check rows
 
-- **WHEN** the operator adds an ICMP row and a TCP row with no port and saves
-- **THEN** the error is shown on the second row and the first row is unmarked
+An HTTP row SHALL have a scheme (`http` or `https`), an optional port, a path and an
+optional text the body must contain, and its host SHALL be taken from the address field
+when the form is submitted, with an IPv6 address in brackets.
 
 #### Scenario: HTTP row takes its host from the address
 
@@ -133,6 +139,62 @@ as a Custom row holding the raw string and SHALL be sent unchanged.
 - **WHEN** the address is `fd7a:115c:a1e0::1` and the operator adds an HTTP row with path
   `/`
 - **THEN** the form sends `http:http://[fd7a:115c:a1e0::1]/`
+
+### Requirement: Expiry window and severity rows
+
+A TLS row and a Node key expiry row SHALL each have an optional expiry window and a
+severity of monitor severity, `warn` or `page`. On submit, a TLS or Node key expiry
+severity with no window SHALL be sent as window `7d`.
+
+#### Scenario: TLS row with a window and a severity
+
+- **WHEN** the operator adds a TLS row with port `443`, window `14d` and severity
+  `warn`, and another with port `443`, window `3d` and severity `page`
+- **THEN** the form sends `tls:443|14d|warn` and `tls:443|3d|page`
+
+#### Scenario: TLS severity without a window
+
+- **WHEN** the operator adds a TLS row with port `443`, no window and severity `warn`
+- **THEN** the form sends `tls:443|7d|warn`
+
+#### Scenario: Node key expiry row with a window and a severity
+
+- **WHEN** the operator adds a Node key expiry row with window `14d` and severity
+  `warn`, and another with no window and severity `page`
+- **THEN** the form sends `key-expiry:14d|warn` and `key-expiry:7d|page`
+
+#### Scenario: Invalid TLS window reported on its row
+
+- **WHEN** the operator saves a TLS row with port `443` and window `2w`
+- **THEN** the server's invalid TLS window error is shown on that row and nothing is
+  saved
+
+### Requirement: Check rows on submit
+
+On submit the form SHALL send each row, in order and without dropping any, as the
+existing check string (`icmp`, `tsping`, `tcp:<port>`,
+`tls:<port>[|<window>[|<severity>]]`, `key-expiry[:<window>[|<severity>]]`,
+`http:<url>[|<text>]`). The form SHALL NOT reject an empty list itself: the server's
+validation SHALL decide. A server error that carries a row index SHALL be shown on that
+row, and one without an index SHALL be shown with the list.
+
+#### Scenario: Empty checks fail, then a check succeeds
+
+- **WHEN** the operator fills name and address, saves with no rows, then adds a TCP row
+  with port `445` and saves
+- **THEN** the first save creates nothing and shows the server's "checks must not be
+  empty" message with the list, and the second save creates the monitor with `tcp:445`
+
+#### Scenario: Incomplete row is reported on its row
+
+- **WHEN** the operator adds an ICMP row and a TCP row with no port and saves
+- **THEN** the error is shown on the second row and the first row is unmarked
+
+### Requirement: Check rows when editing
+
+When editing, the form SHALL show the monitor's existing check strings as rows. A string
+that no row type can express, or an HTTP string whose host is not the address, SHALL be
+shown as a Custom row holding the raw string and SHALL be sent unchanged.
 
 #### Scenario: Edit shows rows
 
@@ -157,33 +219,10 @@ as a Custom row holding the raw string and SHALL be sent unchanged.
 - **WHEN** a stored check is `http:http://other.lab/` and the address is `nas.lab`
 - **THEN** the form shows it as a Custom row, not as an HTTP row with a different host
 
-#### Scenario: TLS row with a window and a severity
-
-- **WHEN** the operator adds a TLS row with port `443`, window `14d` and severity
-  `warn`, and another with port `443`, window `3d` and severity `page`
-- **THEN** the form sends `tls:443|14d|warn` and `tls:443|3d|page`
-
-#### Scenario: TLS severity without a window
-
-- **WHEN** the operator adds a TLS row with port `443`, no window and severity `warn`
-- **THEN** the form sends `tls:443|7d|warn`
-
 #### Scenario: Edit shows TLS tiers
 
 - **WHEN** the operator edits a monitor stored with `tls:443|14d|warn`
 - **THEN** the form shows a TLS row with port `443`, window `14d` and severity `warn`
-
-#### Scenario: Invalid TLS window reported on its row
-
-- **WHEN** the operator saves a TLS row with port `443` and window `2w`
-- **THEN** the server's invalid TLS window error is shown on that row and nothing is
-  saved
-
-#### Scenario: Node key expiry row with a window and a severity
-
-- **WHEN** the operator adds a Node key expiry row with window `14d` and severity
-  `warn`, and another with no window and severity `page`
-- **THEN** the form sends `key-expiry:14d|warn` and `key-expiry:7d|page`
 
 #### Scenario: Edit shows Node key expiry tiers
 
@@ -210,17 +249,35 @@ the confirmation SHALL say that deleting it closes its open incident.
 ### Requirement: Address suggestions
 
 The add and edit form SHALL offer the peers from the peer list as suggestions for the
-address field. Choosing a suggestion SHALL fill the address field with the peer's `name`, or
-with its first Tailscale IP when the peer has no name, and SHALL also fill the name field
-with that same value when the name field is empty or still holds a value the suggestions
-filled earlier. A name the operator typed SHALL NOT be overwritten, and the name field of
-an existing monitor SHALL NOT change. A suggestion SHALL show the peer's Tailscale IP, tags
-and online state so the operator can tell peers apart. The suggestions SHALL be fetched when
-the form opens, and free-text entry SHALL always remain possible: an empty list, an
-unseeded list, or a failed fetch SHALL NOT block, change or delay submitting an address the
-operator typed. When the typed address is an IP address that falls inside the `routes` of a
-peer, the form SHALL show which peer handles it. The parent field SHALL be unchanged by
-suggestions.
+address field. A suggestion SHALL show the peer's Tailscale IP, tags and online state so
+the operator can tell peers apart. The suggestions SHALL be fetched when the form opens,
+and free-text entry SHALL always remain possible: an empty list, an unseeded list, or a
+failed fetch SHALL NOT block, change or delay submitting an address the operator typed.
+
+#### Scenario: Suggestion shows what distinguishes peers
+
+- **WHEN** two peers are offered
+- **THEN** each suggestion shows its Tailscale IP, its tags and whether it is online
+
+#### Scenario: Empty or unseeded list
+
+- **WHEN** the peer list is empty or `seeded` is false
+- **THEN** the form shows no suggestions and the operator can type any address and
+  submit it
+
+#### Scenario: Peer list cannot be fetched
+
+- **WHEN** the request for the peer list fails
+- **THEN** the form still opens, no error blocks it, and a typed address is submitted as
+  usual
+
+### Requirement: Choosing an address suggestion
+
+Choosing a suggestion SHALL fill the address field with the peer's `name`, or with its
+first Tailscale IP when the peer has no name, and SHALL also fill the name field with that
+same value when the name field is empty or still holds a value the suggestions filled
+earlier. A name the operator typed SHALL NOT be overwritten, and the name field of an
+existing monitor SHALL NOT change.
 
 #### Scenario: Pick a peer
 
@@ -242,22 +299,11 @@ suggestions.
 - **WHEN** the operator edits an existing monitor and chooses a suggestion
 - **THEN** the address field changes and the name field does not
 
-#### Scenario: Suggestion shows what distinguishes peers
+### Requirement: Subnet router hint
 
-- **WHEN** two peers are offered
-- **THEN** each suggestion shows its Tailscale IP, its tags and whether it is online
-
-#### Scenario: Empty or unseeded list
-
-- **WHEN** the peer list is empty or `seeded` is false
-- **THEN** the form shows no suggestions and the operator can type any address and
-  submit it
-
-#### Scenario: Peer list cannot be fetched
-
-- **WHEN** the request for the peer list fails
-- **THEN** the form still opens, no error blocks it, and a typed address is submitted as
-  usual
+When the typed address is an IP address that falls inside the `routes` of a peer, the
+form SHALL show which peer handles it. The parent field SHALL be unchanged by
+suggestions.
 
 #### Scenario: Address behind a subnet router
 
@@ -277,10 +323,7 @@ Before saving from the add or edit form, the page SHALL send the definition to
 confirmation. When any check is not `ok`, the page SHALL ask the operator to confirm,
 listing each failing check with its error, and SHALL save only on confirmation;
 declining SHALL return to the form with every value intact and the rows of the failing
-checks marked. A static validation failure from the probe SHALL be shown as field and
-row errors and SHALL save nothing, as a failed save does today. When the probe call
-itself cannot be made or fails, the page SHALL show that error and SHALL save nothing.
-The gate SHALL apply equally to adding and to editing a monitor.
+checks marked. The gate SHALL apply equally to adding and to editing a monitor.
 
 #### Scenario: Passing probe saves immediately
 
@@ -299,16 +342,22 @@ The gate SHALL apply equally to adding and to editing a monitor.
 - **THEN** nothing is saved, the form keeps every entered value, and the row of the
   failing check is marked
 
+#### Scenario: Edit is gated too
+
+- **WHEN** the operator edits a UI-created monitor so its check would fail and saves
+- **THEN** the same confirmation appears and the replace happens only after it
+
+### Requirement: Probe-gated save errors
+
+A static validation failure from the probe SHALL be shown as field and row errors and
+SHALL save nothing, as a failed save does today. When the probe call itself cannot be
+made or fails, the page SHALL show that error and SHALL save nothing.
+
 #### Scenario: Invalid definition shows field errors
 
 - **WHEN** the probe answers 422 for a TCP row with port `70000`
 - **THEN** the error is shown on that row, no confirmation is offered, and nothing is
   saved
-
-#### Scenario: Edit is gated too
-
-- **WHEN** the operator edits a UI-created monitor so its check would fail and saves
-- **THEN** the same confirmation appears and the replace happens only after it
 
 #### Scenario: Probe unreachable
 
@@ -334,10 +383,7 @@ inform, and the save gate decides.
 The form's routing field SHALL be one control offering every route, YAML and UI, and
 two unrouted choices, `page` and `warn`, which send to every sink. Each route option SHALL
 show the route's name, severity and sink names. Choosing a route SHALL send `route` and no
-`severity`; choosing an unrouted choice SHALL send `severity` and no `route`. When the
-form opens to add a monitor, the unrouted `page` choice SHALL be selected. When editing,
-the monitor's stored route or severity SHALL be selected. If the routes cannot be fetched,
-the unrouted choices SHALL still be offered and the form SHALL still save.
+`severity`; choosing an unrouted choice SHALL send `severity` and no `route`.
 
 #### Scenario: Route option shows its destinations
 
@@ -348,6 +394,12 @@ the unrouted choices SHALL still be offered and the form SHALL still save.
 
 - **WHEN** the operator chooses `db-team` and saves
 - **THEN** the definition sent has `route: db-team` and no `severity`
+
+### Requirement: Route picker selection and fallback
+
+When the form opens to add a monitor, the unrouted `page` choice SHALL be selected. When
+editing, the monitor's stored route or severity SHALL be selected. If the routes cannot be
+fetched, the unrouted choices SHALL still be offered and the form SHALL still save.
 
 #### Scenario: Routes unavailable
 
@@ -374,10 +426,7 @@ The form SHALL show, for the current values, where a `target.down` and a
 `target.flapping` would be sent, using `POST /api/v1/route-preview`. Each sink SHALL be
 shown as sent, dropped with the reason in words (for example "not in route", "filtered by
 site", "below this sink's minimum severity"), or unknown. The preview SHALL update when the
-routing field, site, name or address changes, without the operator saving. When every sink
-drops the `target.down`, the form SHALL warn that this monitor's outage would notify no
-one. The preview SHALL inform only: it SHALL NOT block or change saving, and a failed
-preview SHALL NOT block the form.
+routing field, site, name or address changes, without the operator saving.
 
 #### Scenario: Preview names a dropped sink
 
@@ -385,27 +434,47 @@ preview SHALL NOT block the form.
   in site `lab`, and `pagerduty` matches only site `nyc`
 - **THEN** the preview shows `ops-slack` as sent and `pagerduty` as filtered by site
 
+#### Scenario: Preview follows edits
+
+- **WHEN** the operator changes the site from `lab` to `nyc`
+- **THEN** the preview updates and shows `pagerduty` as sent
+
+### Requirement: Routing preview is advisory
+
+When every sink drops the `target.down`, the form SHALL warn that this monitor's outage
+would notify no one. The preview SHALL inform only: it SHALL NOT block or change saving,
+and a failed preview SHALL NOT block the form.
+
 #### Scenario: Nobody would be told
 
 - **WHEN** every sink would drop the monitor's `target.down`
 - **THEN** the form shows a warning that this monitor's outage would notify no one, and
   saving is still possible
 
-#### Scenario: Preview follows edits
-
-- **WHEN** the operator changes the site from `lab` to `nyc`
-- **THEN** the preview updates and shows `pagerduty` as sent
-
 ### Requirement: Routes page
 
 The UI SHALL provide a Routes page, reachable from the monitor page, that lists every
 sink read-only with its name, type and filters, and every route with its name, severity,
 sinks, mention, source and the monitors that use it. A route with `missing_sinks` SHALL
-show those sinks as missing. YAML routes SHALL be read-only. The page SHALL let the
-operator add a UI route, edit one (the name fixed), and delete one, choosing sinks from
-the configured sink names. Server validation errors SHALL be shown next to the field they
-name. Deleting SHALL ask to confirm; a refused delete SHALL show the monitors that still
-use the route. The page SHALL say that sinks are defined in the config file.
+show those sinks as missing. YAML routes SHALL be read-only. The page SHALL say that
+sinks are defined in the config file.
+
+#### Scenario: YAML route is read-only
+
+- **WHEN** a route has `source: config`
+- **THEN** it has no edit or delete control and is marked as coming from the config file
+
+#### Scenario: Missing sink shown
+
+- **WHEN** a UI route reports `missing_sinks: ["db-hook"]`
+- **THEN** its row marks `db-hook` as missing from the config
+
+### Requirement: Route editing on the Routes page
+
+The Routes page SHALL let the operator add a UI route, edit one (the name fixed), and
+delete one, choosing sinks from the configured sink names. Server validation errors SHALL
+be shown next to the field they name. Deleting SHALL ask to confirm; a refused delete
+SHALL show the monitors that still use the route.
 
 #### Scenario: Add a route
 
@@ -418,43 +487,41 @@ use the route. The page SHALL say that sinks are defined in the config file.
 - **WHEN** the operator deletes `db-team` while `pg-primary` uses it
 - **THEN** the page shows that `pg-primary` still uses it and the route remains
 
-#### Scenario: YAML route is read-only
-
-- **WHEN** a route has `source: config`
-- **THEN** it has no edit or delete control and is marked as coming from the config file
-
-#### Scenario: Missing sink shown
-
-- **WHEN** a UI route reports `missing_sinks: ["db-hook"]`
-- **THEN** its row marks `db-hook` as missing from the config
-
 ### Requirement: Role-aware controls
 
 When the UI loads, it SHALL request `GET /api/v1/me` and adapt to the `role` it returns.
 For `editor` the UI SHALL behave as it does with authorization off. For `viewer` it SHALL
 list monitors, routes and sinks and SHALL hide or disable Add, Edit, Delete and Save
-controls on monitors and routes. For an empty role it SHALL show a message that the
-tailnet policy has not granted this user a role, or, when `identified` is false, that the
-caller could not be identified, and SHALL show no monitor data. While the role is empty,
-or a request for it failed, the UI SHALL ask again on its refresh interval and SHALL NOT
-treat a failed request as an empty role. The UI
-SHALL show the caller's login, or node name for a tagged node, and role. A write the
-server still refuses with 403 SHALL be shown as an error naming the missing role.
+controls on monitors and routes. The UI SHALL show the caller's login, or node name for
+a tagged node, and role.
 
 #### Scenario: Viewer sees a read-only list
 
 - **WHEN** a `viewer` opens the UI
 - **THEN** the monitor list shows and there is no Add control
 
+#### Scenario: Editor unchanged
+
+- **WHEN** an `editor` opens the UI
+- **THEN** Add, Edit and Delete work as with authorization off
+
+### Requirement: UI without a role
+
+For an empty role the UI SHALL show a message that the tailnet policy has not granted
+this user a role, or, when `identified` is false, that the caller could not be
+identified, and SHALL show no monitor data. While the role is empty, or a request for it
+failed, the UI SHALL ask again on its refresh interval and SHALL NOT treat a failed
+request as an empty role.
+
 #### Scenario: No role
 
 - **WHEN** a caller with no role opens the UI
 - **THEN** the page shows that no role was granted and lists no monitors
 
-#### Scenario: Editor unchanged
+### Requirement: Refused writes name the missing role
 
-- **WHEN** an `editor` opens the UI
-- **THEN** Add, Edit and Delete work as with authorization off
+When authorization is on, a write the role check refuses with 403 SHALL be shown as an
+error naming the missing role.
 
 #### Scenario: Server refusal shown
 

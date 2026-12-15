@@ -28,12 +28,9 @@ learned parent.
 At startup and every 10 minutes, and on presence reseed or primary-route change,
 the collector SHALL reconcile dependencies and send one disco ping per remote
 LAN target, whether or not the target has a `tsping` check. It SHALL record
-the handling node reported by the pong as that target's parent. When the ping
-fails, it SHALL use a changed primary route when presence reports one, else
-keep the previously learned parent if there is one. Otherwise
-it SHALL use the peer that presence reports as primary for the target's
-address. When a subnet is served by a high-availability pair, the learned
-parent SHALL follow whichever router the pong reports.
+the handling node reported by the pong as that target's parent. When a subnet
+is served by a high-availability pair, the learned parent SHALL follow
+whichever router the pong reports.
 
 #### Scenario: Learn from pong
 
@@ -41,18 +38,25 @@ parent SHALL follow whichever router the pong reports.
   which is `nyc-router`
 - **THEN** target `nyc-nas`'s parent becomes `nyc-router`
 
-#### Scenario: Router already down at startup
-
-- **WHEN** the learning ping to `10.20.0.50` fails at startup and presence
-  shows `nyc-router` as primary for `10.20.0.0/16`
-- **THEN** `nyc-nas`'s parent is `nyc-router`
-
 #### Scenario: HA failover
 
 - **WHEN** a later learning round's pong for `10.20.0.50` reports
   `nyc-router-b`
 - **THEN** the parent changes to `nyc-router-b` and the change is logged at
   info level
+
+### Requirement: Parent when the learning ping fails
+
+When the learning ping fails, the collector SHALL use a changed primary route
+when presence reports one, else keep the previously learned parent if there is
+one. Otherwise it SHALL use the peer that presence reports as primary for the
+target's address.
+
+#### Scenario: Router already down at startup
+
+- **WHEN** the learning ping to `10.20.0.50` fails at startup and presence
+  shows `nyc-router` as primary for `10.20.0.0/16`
+- **THEN** `nyc-nas`'s parent is `nyc-router`
 
 ### Requirement: Config override
 
@@ -70,21 +74,7 @@ A learned parent SHALL map only to a configured target whose address resolves
 to the handling node and whose checks are exactly `[tsping]`. When more than
 one qualifies, the lexically first name SHALL be chosen. Service targets on
 that node SHALL NOT qualify. When no configured target qualifies, the collector
-SHALL create an implicit target with these properties:
-
-- its name is the node's MagicDNS short name; on collision with any registered
-  target, append the stable node ID, then a numeric suffix if still needed
-- its stable node ID and Tailscale address are retained for restart reconciliation
-- it has one `tsping` check
-- it uses the default interval, timeout and thresholds
-- its severity is `page`
-- its site is the one shared by all its dependents, or empty
-
-The collector SHALL log each implicit target when it is created. Implicit
-targets SHALL appear on the status page and in metrics like configured ones.
-Creating or removing an implicit target SHALL register or unregister it with
-both check scheduling and alerting, so that alerting tracks the same target
-set as the checks.
+SHALL create an implicit target.
 
 #### Scenario: Router not in config
 
@@ -105,6 +95,39 @@ set as the checks.
   checks exactly `[tsping]`
 - **THEN** `nyc-nas`'s parent is `nyc-subnet-router` and no implicit target is
   created
+
+### Requirement: Implicit target properties
+
+An implicit target SHALL have these properties:
+
+- its name is the node's MagicDNS short name; on collision with any registered
+  target, append the stable node ID, then a numeric suffix if still needed
+- its stable node ID and Tailscale address are retained for restart reconciliation
+- it has one `tsping` check
+- it uses the default interval, timeout and thresholds
+- its severity is `page`
+- its site is the one shared by all its dependents, or empty
+
+#### Scenario: Implicit target defaults
+
+- **WHEN** an implicit target is created for `nyc-router`, whose dependents all
+  have site `nyc`
+- **THEN** it has one `tsping` check, the default interval, timeout and
+  thresholds, severity `page` and site `nyc`
+
+### Requirement: Implicit target registration
+
+The collector SHALL log each implicit target when it is created. Implicit
+targets SHALL appear on the status page and in metrics like configured ones.
+Creating or removing an implicit target SHALL register or unregister it with
+both check scheduling and alerting, so that alerting tracks the same target
+set as the checks.
+
+#### Scenario: Implicit target is visible
+
+- **WHEN** implicit target `nyc-router` is created
+- **THEN** its creation is logged, its check is scheduled, alerting tracks it,
+  and it appears on the status page and in metrics
 
 ### Requirement: Implicit target removal
 
@@ -204,13 +227,24 @@ remove the series for the old parent.
 
 With no remote LAN targets configured, config alone SHALL establish that no
 learned router is required. Otherwise first-pass completion SHALL mean attempts
-have finished, not that missing nodes were removed. A separate reconciliation result SHALL identify whether presence
-was seeded and stayed connected throughout the pass and every configured remote
-LAN target had a handling node resolved. Only such a complete pass SHALL be
-used to close unresolved implicit incidents as removed. A failed or partial pass
-SHALL retain restored implicit targets and incidents and retry reconciliation
-on presence reseed and later learning rounds. Configured targets explicitly
-removed from the config SHALL be distinguishable from implicit targets.
+have finished, not that missing nodes were removed. A separate reconciliation
+result SHALL identify whether presence was seeded and stayed connected
+throughout the pass and every configured remote LAN target had a handling node
+resolved. Only such a complete pass SHALL be used to close unresolved implicit
+incidents as removed.
+
+#### Scenario: Authoritative removal
+
+- **WHEN** a complete reconciliation shows that no configured target depends on
+  a restored implicit router that has not been rediscovered
+- **THEN** that router's incident may be closed with `reason: removed`
+
+### Requirement: Partial reconciliation passes
+
+A failed or partial reconciliation pass SHALL retain restored implicit targets
+and incidents and retry reconciliation on presence reseed and later learning
+rounds. Configured targets explicitly removed from the config SHALL be
+distinguishable from implicit targets.
 
 #### Scenario: Restart with unavailable presence
 
@@ -218,11 +252,12 @@ removed from the config SHALL be distinguishable from implicit targets.
 - **THEN** the first-pass signal fires, but restored implicit incidents stay open
   and no `reason: removed` recovery is generated
 
-#### Scenario: Authoritative removal
+#### Scenario: Removed configured target is not an implicit target
 
-- **WHEN** a complete reconciliation shows that no configured target depends on
-  a restored implicit router that has not been rediscovered
-- **THEN** that router's incident may be closed with `reason: removed`
+- **WHEN** tail-watch restarts with open incidents for `old-nas`, a configured
+  target since removed from the config, and for implicit router `nyc-router`
+- **THEN** `old-nas` is distinguishable from the implicit target `nyc-router` as
+  a configured target explicitly removed from the config
 
 ### Requirement: Atomic dependency updates
 

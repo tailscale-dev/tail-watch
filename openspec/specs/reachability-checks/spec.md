@@ -16,8 +16,6 @@ that the operator intends IP checks to use Tailscale; `local` means the host's
 ordinary non-Tailscale route, including a directly connected LAN. Local targets
 SHALL NOT receive learned tailnet parents or supplemental disco probes, and
 SHALL reject `tsping` and `key-expiry` checks. An explicit reachability `parent` is still allowed.
-The HTTP URL SHALL address the target's `addr` (allowing an equivalent DNS name);
-otherwise it SHALL be a separate target with its own network and dependency.
 
 #### Scenario: Subnet-routed device
 
@@ -40,6 +38,17 @@ otherwise it SHALL be a separate target with its own network and dependency.
 
 - **WHEN** a `network: local` target lists `key-expiry`
 - **THEN** config validation fails naming the target and incompatible check
+
+### Requirement: HTTP URL addresses the target
+
+The HTTP URL SHALL address the target's `addr` (allowing an equivalent DNS name);
+otherwise it SHALL be a separate target with its own network and dependency.
+
+#### Scenario: URL for another host
+
+- **WHEN** a target with `addr: 10.20.0.50` lists
+  `"http:https://10.20.0.60:5001/"`
+- **THEN** config validation fails naming the target, the URL host and the `addr`
 
 ### Requirement: ICMP check
 
@@ -155,38 +164,10 @@ the collector's result consumers in the order checks complete for that target.
 A `tls:<port>` check SHALL dial the target's `addr` on that port through the
 collector's network path, complete a TLS handshake, and send no application
 data. It SHALL verify the certificate chain with the system roots unless the
-target sets `insecure_tls: true`. The name it verifies SHALL be chosen as
-follows:
-
-- When `addr` matches a peer in tailnet status, by Tailscale IP, full MagicDNS
-  name, short MagicDNS name, or hostname, and that peer has a DNS name, the
-  verified name SHALL be that DNS name with one trailing dot removed. A peer
-  that only routes `addr` as a subnet SHALL NOT match.
-- Otherwise, when `addr` is a DNS name, the verified name SHALL be `addr` with
-  one trailing dot removed.
-- Otherwise the verified name SHALL be the IP address.
-
-When tailnet status cannot be read, including a `collector.local_only`
-collector, matching a peer SHALL be skipped and the name rules above still
-apply. A status failure SHALL NOT by itself fail the check.
-
-The check SHALL pass only when the handshake and verification succeed and the
-leaf certificate's `NotAfter` is at least the check's window after the current
-time. The window SHALL be the `<window>` of `tls:<port>|<window>`, and 7 times 24
-hours when the check names none. It SHALL fail when the leaf's `NotBefore` is after the current time.
-With `insecure_tls: true` the check SHALL skip chain and hostname verification
-and SHALL still enforce those leaf dates, and SHALL fail when the server
-presents no certificate. The check SHALL NOT fetch a CRL or an OCSP response.
-
-On expiry the error SHALL contain the text `certificate expires` and the leaf
-`NotAfter` in RFC3339, and SHALL name the leaf by its first DNS SAN, or by its
-subject when it has no DNS SAN. On a not-yet-valid leaf the error SHALL contain
-the text `certificate is not valid before` and the leaf `NotBefore` in RFC3339.
-The result's check name SHALL be the check string as configured, such as
-`tls:443` or `tls:443|14d|warn`. Latency SHALL be the
-time to finish the handshake. The `|<severity>` of `tls:<port>|<window>|<severity>`
-SHALL apply only to an expiry failure of a leaf whose `NotAfter` is still after the
-current time; every other failure SHALL carry no check severity.
+target sets `insecure_tls: true`. The check SHALL pass only when the handshake
+and verification succeed and the leaf certificate's `NotAfter` is at least the
+check's window after the current time. It SHALL fail when the leaf's `NotBefore` is
+after the current time.
 
 #### Scenario: Certificate valid for longer than 7 days
 
@@ -206,6 +187,35 @@ current time; every other failure SHALL carry no check severity.
 - **WHEN** the leaf `NotAfter` is before the current time and `insecure_tls` is
   unset
 - **THEN** the check fails
+
+### Requirement: TLS expiry window
+
+A `tls:` check's window SHALL be the `<window>` of `tls:<port>|<window>`, and 7 times 24
+hours when the check names none.
+
+#### Scenario: Per-check window
+
+- **WHEN** the leaf `NotAfter` is 10 days after the current time and the target
+  has `tls:443|14d|warn` and `tls:443|3d|page`
+- **THEN** `tls:443|14d|warn` fails with an error containing `certificate expires`
+  and `tls:443|3d|page` passes
+
+#### Scenario: Window in hours is inclusive
+
+- **WHEN** the leaf `NotAfter` is exactly 240 hours after the current time
+- **THEN** `tls:443|240h` passes and `tls:443|241h` fails
+
+### Requirement: TLS verified name
+
+Unless the target sets `insecure_tls: true`, a `tls:` check SHALL verify the first of
+these names that applies:
+
+- When `addr` matches a peer in tailnet status, by Tailscale IP, full MagicDNS name,
+  short MagicDNS name, or hostname, and that peer has a DNS name: that DNS name with
+  one trailing dot removed. A peer that only routes `addr` as a subnet SHALL NOT
+  match.
+- When `addr` is a DNS name: `addr` with one trailing dot removed.
+- Otherwise: the IP address.
 
 #### Scenario: Serve certificate on a Tailscale IP
 
@@ -235,6 +245,26 @@ current time; every other failure SHALL carry no check severity.
   certificate is valid only for `nas.tailnet.ts.net`
 - **THEN** the check fails name verification
 
+### Requirement: TLS verified name without tailnet status
+
+When tailnet status cannot be read, including a `collector.local_only`
+collector, a `tls:` check SHALL skip matching a peer and the verified name rules
+still apply. A status failure SHALL NOT by itself fail the check.
+
+#### Scenario: Status unavailable still dials a DNS name
+
+- **WHEN** the collector is `collector.local_only`, `addr` is
+  `web.example.ts.net`, and the leaf is valid for that name with `NotAfter`
+  30 days away
+- **THEN** the check passes without reading tailnet status
+
+### Requirement: TLS check with insecure_tls
+
+With `insecure_tls: true` a `tls:` check SHALL skip chain and hostname
+verification and SHALL still enforce the same leaf `NotAfter` window and
+`NotBefore` rule as the TLS expiry check, and SHALL fail when the server presents
+no certificate.
+
 #### Scenario: Self-signed leaf watched for expiry
 
 - **WHEN** the target sets `insecure_tls: true` and the server presents a
@@ -247,19 +277,43 @@ current time; every other failure SHALL carry no check severity.
   `NotAfter` is 2 days away
 - **THEN** the check fails with an error containing `certificate expires`
 
-#### Scenario: Status unavailable still dials a DNS name
+### Requirement: No TLS revocation lookups
 
-- **WHEN** the collector is `collector.local_only`, `addr` is
-  `web.example.ts.net`, and the leaf is valid for that name with `NotAfter`
-  30 days away
-- **THEN** the check passes without reading tailnet status
+A `tls:` check SHALL NOT fetch a CRL or an OCSP response.
 
-#### Scenario: Per-check window
+#### Scenario: Leaf lists revocation endpoints
 
-- **WHEN** the leaf `NotAfter` is 10 days after the current time and the target
-  has `tls:443|14d|warn` and `tls:443|3d|page`
-- **THEN** `tls:443|14d|warn` fails with an error containing `certificate expires`
-  and `tls:443|3d|page` passes
+- **WHEN** the leaf names a CRL distribution point and an OCSP responder
+- **THEN** the check sends no request to either
+
+### Requirement: TLS check errors and result
+
+On expiry the `tls:` check error SHALL contain the text `certificate expires`
+and the leaf `NotAfter` in RFC3339, and SHALL name the leaf by its first DNS SAN,
+or by its subject when it has no DNS SAN. On a not-yet-valid leaf the error
+SHALL contain the text `certificate is not valid before` and the leaf
+`NotBefore` in RFC3339. The result's check name SHALL be the check string as
+configured, such as `tls:443` or `tls:443|14d|warn`. Latency SHALL be the time to
+finish the handshake.
+
+#### Scenario: Leaf not yet valid
+
+- **WHEN** the target sets `insecure_tls: true` and the leaf `NotBefore` is one hour
+  after the current time
+- **THEN** the check fails with an error containing
+  `certificate is not valid before` and that `NotBefore` time in RFC3339
+
+#### Scenario: Expiring leaf named by its DNS SAN
+
+- **WHEN** a `tls:443` check completes the handshake and the leaf, whose first DNS SAN
+  is `nas.tailnet.ts.net`, expires in 6 days
+- **THEN** the check fails with an error that names `nas.tailnet.ts.net`
+
+### Requirement: TLS check severity
+
+The `|<severity>` of `tls:<port>|<window>|<severity>` SHALL apply only to an expiry
+failure of a leaf whose `NotAfter` is still after the current time; every other failure
+SHALL carry no check severity.
 
 #### Scenario: Only a valid leaf inside the window carries the check severity
 
@@ -268,36 +322,48 @@ current time; every other failure SHALL carry no check severity.
   expired an hour ago with `insecure_tls: true`
 - **THEN** only the first failure carries severity `warn`
 
-#### Scenario: Window in hours is inclusive
-
-- **WHEN** the leaf `NotAfter` is exactly 240 hours after the current time
-- **THEN** `tls:443|240h` passes and `tls:443|241h` fails
-
 ### Requirement: Node key expiry check
 
 A `key-expiry` check (`key-expiry`, `key-expiry:<window>`, or
 `key-expiry:<window>|<severity>`) SHALL resolve the target's `addr` to a tailnet peer
 using the live IPN bus view when seeded and otherwise the LocalAPI `Status()` cache,
-including `Status.Self`. It SHALL match a peer by Tailscale IP, full MagicDNS name,
-short MagicDNS name, or hostname (without allowing a hostname-only peer match in
-`presence` to shadow `Status.Self` matching by MagicDNS name), and SHALL NOT match a
-peer that only routes `addr` as a subnet. If no peer matches `addr`, the check SHALL fail with
+including `Status.Self`.
+
+#### Scenario: Self node resolves even when presence is seeded
+
+- **WHEN** `presence` is seeded without `Status.Self` and `addr` matches `Status.Self`
+- **THEN** `key-expiry` resolves `Status.Self` from `Status()` and checks its key expiry
+
+### Requirement: Node key expiry peer matching
+
+A `key-expiry` check SHALL match a peer by Tailscale IP, full MagicDNS name, short
+MagicDNS name, or hostname (without allowing a hostname-only peer match in `presence` to
+shadow `Status.Self` matching by MagicDNS name), and SHALL NOT match a peer that only
+routes `addr` as a subnet.
+
+#### Scenario: Self node resolves over hostname-only peer collision
+
+- **WHEN** `presence` is seeded with a peer whose hostname matches `addr` while
+  `Status.Self` matches `addr` by MagicDNS name
+- **THEN** `key-expiry` checks `Status.Self` rather than the hostname-only peer
+
+### Requirement: Node key expiry lookup failures
+
+If no peer matches `addr`, a `key-expiry` check SHALL fail with
 `no peer matches <addr>; key-expiry requires a tailnet peer`. If tailnet status cannot
 be read, the check SHALL fail with that status error.
 
-The check SHALL pass when the peer's node key does not expire (zero `KeyExpiry` and
-`Expired` false) or when `KeyExpiry` is at least the check's window after the current
-time. The window SHALL be `<window>` when given, and 7 times 24 hours otherwise. When
-`Expired` is true or `KeyExpiry` is not after the current time, the check SHALL fail
-with an error containing `node key expired` and the peer name (plus `KeyExpiry` in
-RFC3339 when non-zero). When `KeyExpiry` is after the current time and before
-`now + window`, the check SHALL fail with an error containing `node key expires` and
-`KeyExpiry` in RFC3339 followed by the peer name.
+#### Scenario: Missing peer fails with clear message
 
-The result's check name SHALL be the check string as configured, such as `key-expiry`
-or `key-expiry:14d|warn`. The `|<severity>` SHALL apply only to an unexpired key inside
-the window; an already-expired key, missing peer, or status failure SHALL carry no
-check severity.
+- **WHEN** `addr` is an unowned Tailscale IP or unknown name matching no peer
+- **THEN** `key-expiry` fails with `no peer matches <addr>; key-expiry requires a tailnet peer`
+
+### Requirement: Node key expiry window
+
+A `key-expiry` check SHALL pass when the peer's node key does not expire (zero
+`KeyExpiry` and `Expired` false) or when `KeyExpiry` is at least the check's window
+after the current time. The window SHALL be `<window>` when given, and 7 times 24 hours
+otherwise.
 
 #### Scenario: Key expiry disabled passes
 
@@ -309,35 +375,34 @@ check severity.
 - **WHEN** the peer's `KeyExpiry` is 8 days after the current time
 - **THEN** `key-expiry` passes
 
+#### Scenario: Key-expiry window in hours is inclusive
+
+- **WHEN** the peer's `KeyExpiry` is exactly 240 hours after the current time
+- **THEN** `key-expiry:240h` passes and `key-expiry:241h` fails
+
+### Requirement: Node key expiry errors
+
+When `Expired` is true or a non-zero `KeyExpiry` is not after the current time, a
+`key-expiry` check SHALL fail with an error containing `node key expired` and the peer name (plus
+`KeyExpiry` in RFC3339 when non-zero). When `KeyExpiry` is after the current time and
+before `now + window`, the check SHALL fail with an error containing `node key expires`
+and `KeyExpiry` in RFC3339 followed by the peer name.
+
 #### Scenario: Key expires inside window fails
 
 - **WHEN** the peer's `KeyExpiry` is 6 days after the current time
 - **THEN** `key-expiry` fails with an error containing `node key expires` and that
   `KeyExpiry` in RFC3339
 
-#### Scenario: Key-expiry window in hours is inclusive
+### Requirement: Node key expiry result and severity
 
-- **WHEN** the peer's `KeyExpiry` is exactly 240 hours after the current time
-- **THEN** `key-expiry:240h` passes and `key-expiry:241h` fails
+The result's check name SHALL be the check string as configured, such as `key-expiry`
+or `key-expiry:14d|warn`. The `|<severity>` SHALL apply only to an unexpired key inside
+the window; an already-expired key, missing peer, or status failure SHALL carry no
+check severity.
 
 #### Scenario: Only an unexpired key inside the window carries check severity
 
 - **WHEN** `key-expiry:14d|warn` fails because the key expires in 10 days, later
   because the key already expired, and later because no peer matches `addr`
 - **THEN** only the first failure carries severity `warn`
-
-#### Scenario: Self node resolves over hostname-only peer collision
-
-- **WHEN** `presence` is seeded with a peer whose hostname matches `addr` while
-  `Status.Self` matches `addr` by MagicDNS name
-- **THEN** `key-expiry` checks `Status.Self` rather than the hostname-only peer
-
-#### Scenario: Missing peer fails with clear message
-
-- **WHEN** `addr` is an unowned Tailscale IP or unknown name matching no peer
-- **THEN** `key-expiry` fails with `no peer matches <addr>; key-expiry requires a tailnet peer`
-
-#### Scenario: Self node resolves even when presence is seeded
-
-- **WHEN** `presence` is seeded without `Status.Self` and `addr` matches `Status.Self`
-- **THEN** `key-expiry` resolves `Status.Self` from `Status()` and checks its key expiry

@@ -1,4 +1,5 @@
 schema: spec-driven
+skillsScope: project
 
 context: |
   Product: tail-watch, a tailnet reachability monitor. The binary is `tail-watch`.

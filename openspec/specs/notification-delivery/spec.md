@@ -16,19 +16,7 @@ non-blocking enqueue: it SHALL NOT perform network I/O, disk I/O, or wait on
 any sink. Mapping, incident updates, routing and persistence SHALL happen off
 that call path. If the intake buffer is full, the transition SHALL be dropped,
 its target marked dirty for snapshot reconciliation, logged, and counted in
-`tailwatch_notify_dropped_total{sink="intake",reason="queue_full"}`. Each sink SHALL have its own worker and its own queue. Network I/O of one sink
-SHALL NOT block another sink or any check. Snapshot commits are serialized and
-can delay all durable enqueues and workers awaiting attempt-state commit; this
-limitation SHALL be
-measured and documented. The notifier SHALL reconcile dirty targets within
-one second after intake/commit capacity becomes available to begin reconciliation,
-including when no
-new transitions arrive. An open incident whose notification-visible state is
-UP SHALL get a recovery intent. A current DOWN without an open incident SHALL
-get a down intent. Intermediate unreported blips may be coalesced. Dirty marks
-SHALL be acknowledged only through the reconciled sequence, preserving newer
-updates. Queued transitions at or below a target's reconciled sequence SHALL
-be ignored. Target removal SHALL retain a terminal snapshot until reconciled.
+`tailwatch_notify_dropped_total{sink="intake",reason="queue_full"}`.
 
 #### Scenario: Slow disk
 
@@ -36,17 +24,54 @@ be ignored. Target removal SHALL retain a terminal snapshot until reconciled.
 - **THEN** accepting a transition still returns without waiting for any
   fsync
 
-#### Scenario: Lost recovery reconciled
+### Requirement: Independent sink workers
 
-- **WHEN** intake overflows on recovery and the target stays UP permanently
-- **THEN** after capacity returns, the notifier reconciles its dirty snapshot
-  and commits a recovery intent without requiring another state change
+Each sink SHALL have its own worker and its own queue. Network I/O of one sink
+SHALL NOT block another sink or any check. Snapshot commits are serialized and
+can delay all durable enqueues and workers awaiting attempt-state commit; this
+limitation SHALL be measured and documented.
 
 #### Scenario: Slow webhook
 
 - **WHEN** a webhook receiver takes 10s per request and a Slack sink is also
   configured
 - **THEN** Slack messages are delivered without waiting for the webhook
+
+### Requirement: Dirty target reconciliation
+
+The notifier SHALL reconcile dirty targets within one second after
+intake/commit capacity becomes available to begin reconciliation, including
+when no new transitions arrive. An open incident whose notification-visible
+state is UP SHALL get a recovery intent. A current DOWN without an open
+incident SHALL get a down intent. Intermediate unreported blips may be
+coalesced.
+
+#### Scenario: Lost recovery reconciled
+
+- **WHEN** intake overflows on recovery and the target stays UP permanently
+- **THEN** after capacity returns, the notifier reconciles its dirty snapshot
+  and commits a recovery intent without requiring another state change
+
+### Requirement: Reconciliation sequencing
+
+Dirty marks SHALL be acknowledged only through the reconciled sequence,
+preserving newer updates. Queued transitions at or below a target's reconciled
+sequence SHALL be ignored. Target removal SHALL retain a terminal snapshot
+until reconciled.
+
+#### Scenario: Stale queued transition
+
+- **WHEN** reconciliation has covered a target's snapshot through a sequence,
+  and a queued transition for that target at or below that sequence is then
+  processed
+- **THEN** the transition is ignored, and a dirty mark set by a newer update
+  stays in place
+
+#### Scenario: Removed target awaiting reconciliation
+
+- **WHEN** a dirty target is removed before reconciliation runs and no target is
+  registered again under its name
+- **THEN** its terminal snapshot is retained until it is reconciled
 
 ### Requirement: In-order delivery per sink
 
@@ -106,25 +131,9 @@ With `state_dir`, one coordinator SHALL own a versioned
 `<state_dir>/notification-state.json` snapshot containing incident records,
 per-sink delivery states, sequence allocation, and pending disk-queue events.
 An incident mutation and the corresponding disk-sink enqueue intents SHALL be
-committed in the same snapshot. The coordinator SHALL write a temporary file,
-fsync it, rename it over the snapshot, then fsync the directory before exposing
-new disk-backed deliveries to workers. No independent `incidents.json` or
-per-event file SHALL be authoritative.
-
-A disk-backed incident SHALL retain its closing event and original down ID
-until all associated durable delivery intents have been acknowledged or
-explicitly dropped. Worker results SHALL update the snapshot through the same
-coordinator. Startup SHALL replay pending intents in per-sink sequence order,
-applying expiry and queue limits with their associated delivery-state updates
-in the same commit. Memory-sink pending payloads SHALL NOT be restored, but
-recorded acknowledgment/uncertainty and incident identity SHALL survive when
-`state_dir` is configured. Abandoned temporary files SHALL be removed.
-
-Delivery SHALL be at least once after a successful durable commit, subject to
-explicit expiry, overflow and permanent-failure policies. A crash before commit
-SHALL leave the old snapshot intact; a crash after commit SHALL replay the new
-snapshot. Snapshot parse failure SHALL stop startup with an actionable error,
-not silently discard open incidents.
+committed in the same snapshot. Worker results SHALL update the snapshot
+through the same coordinator. No independent `incidents.json` or per-event
+file SHALL be authoritative.
 
 #### Scenario: Crash between incident change and queue distribution
 
@@ -132,10 +141,13 @@ not silently discard open incidents.
 - **THEN** replay finds the closing incident and its recovery intents with the
   original down ID and sends them without requiring a new outage
 
-#### Scenario: Corrupt committed snapshot
+### Requirement: Snapshot write procedure
 
-- **WHEN** the committed notification snapshot cannot be decoded
-- **THEN** startup fails with an actionable error and preserves the file for repair
+With `state_dir`, the notification coordinator SHALL write a temporary file, fsync it,
+rename it over `notification-state.json`, then fsync the directory before exposing new disk-backed deliveries
+to workers. A crash before commit SHALL leave the old snapshot intact; a crash
+after commit SHALL replay the new snapshot. Abandoned temporary files SHALL be
+removed.
 
 #### Scenario: Crash before commit
 
@@ -144,16 +156,41 @@ not silently discard open incidents.
 - **THEN** startup uses the old snapshot, retains any old open incident, and
   removes the temporary file
 
-#### Scenario: Crash after delivery
+### Requirement: Snapshot replay at startup
 
-- **WHEN** a worker gets `2xx` but tail-watch crashes before its acknowledgment commits
-- **THEN** replay may resend the event with the same ID
+A disk-backed incident SHALL retain its closing event and original down ID
+until all associated durable delivery intents have been acknowledged or
+explicitly dropped. Startup SHALL replay pending intents in per-sink sequence
+order, applying expiry and queue limits with their associated delivery-state
+updates in the same commit. Memory-sink pending payloads SHALL NOT be
+restored, but recorded acknowledgment/uncertainty and incident identity SHALL
+survive when `state_dir` is configured.
 
 #### Scenario: Stale event at startup
 
 - **WHEN** replay expires a pending down that was never attempted
 - **THEN** that sink's down state and dependent recovery intent are updated in
   the same commit, and no orphan recovery is sent to it
+
+### Requirement: At-least-once delivery after commit
+
+Delivery SHALL be at least once after a successful durable commit, subject to
+explicit expiry, overflow and permanent-failure policies.
+
+#### Scenario: Crash after delivery
+
+- **WHEN** a worker gets `2xx` but tail-watch crashes before its acknowledgment commits
+- **THEN** replay may resend the event with the same ID
+
+### Requirement: Corrupt snapshot stops startup
+
+Snapshot parse failure SHALL stop startup with an actionable error, not
+silently discard open incidents.
+
+#### Scenario: Corrupt committed snapshot
+
+- **WHEN** the committed notification snapshot cannot be decoded
+- **THEN** startup fails with an actionable error and preserves the file for repair
 
 ### Requirement: Disk write fallback
 
@@ -163,7 +200,7 @@ from memory instead. The coordinator SHALL retry persistence of the full current
 state. The failure SHALL be logged once until a write succeeds again, and
 `tailwatch_notify_persist_errors_total{sink="state"}` SHALL increase. The sink
 name `state` SHALL be reserved. Durability SHALL be explicitly degraded until
-a subsequent successful snapshot commit.
+a later snapshot commit succeeds.
 
 #### Scenario: Read-only state_dir
 
@@ -187,16 +224,35 @@ only, never URLs, secrets or headers. tail-watch SHALL log a warning when
 ### Requirement: Open incident tracking
 
 Open incidents SHALL always be indexed in memory by target name, with open and
-closing delivery records keyed by incident ID. With
-`state_dir`, they SHALL be persisted in the atomic notification snapshot. Each
-record SHALL retain target definition and identity (including `implicit`, stable
-node ID, address and reachability check for learned routers), tripping check,
-event ID, `since`, severity, and per-sink delivery state. An incident SHALL have
-an open or closing lifecycle; recovery SHALL atomically move it to closing and
-create delivery intents before it may be garbage-collected. A closing incident
-SHALL NOT be restored as DOWN or prevent a later outage from opening a new
-incident with a new ID. Delivery records SHALL remain keyed by incident ID until
-all intents are terminal; only one incident per target may be open.
+closing delivery records keyed by incident ID. With `state_dir`, they SHALL be
+persisted in the atomic notification snapshot. Each record SHALL retain target
+definition and identity (including `implicit`, stable node ID, address and
+reachability check for learned routers), tripping check, event ID, `since`,
+severity, and per-sink delivery state.
+
+#### Scenario: Incident record persisted
+
+- **WHEN** learned router `nyc-router` goes DOWN with `state_dir` and at least one
+  sink set
+- **THEN** the notification snapshot holds its incident record with
+  `implicit`, its stable node ID, address and reachability check, the tripping
+  check, the event ID, `since`, severity and per-sink delivery state
+
+### Requirement: Incident lifecycle
+
+An incident SHALL have an open or closing lifecycle; recovery SHALL atomically
+move it to closing and create delivery intents before it may be
+garbage-collected. A closing incident SHALL NOT be restored as DOWN or prevent
+a later outage from opening a new incident with a new ID. Delivery records
+SHALL remain keyed by incident ID until all intents are terminal; only one
+incident per target may be open.
+
+#### Scenario: New outage while recovery is pending
+
+- **WHEN** a closing incident's recovery is retrying and the same target fails again
+- **THEN** a new incident opens with a new down ID, queued after the old recovery
+
+### Requirement: Open incident restore
 
 Before scheduling checks, tail-watch SHALL restore open configured incidents as DOWN
 without a second page and recreate recorded implicit reachability targets by
@@ -204,17 +260,17 @@ stable node identity before restoring them. Recovery SHALL use the original
 `down_event_id`, severity and `since`. A restore refusal SHALL log an error and
 retain the incident; further downs SHALL be deduplicated while it is open.
 
-An explicitly removed configured target SHALL close with `reason: removed`.
-An unresolved implicit target SHALL be retained until authoritative topology
-reconciliation confirms removal; completion of failed discovery attempts SHALL
-NOT count as removal. Removed sinks SHALL be skipped and logged. Persistence
-errors SHALL retain authoritative in-memory state, be counted and logged, and
-be retried; crash durability is not guaranteed while writes fail.
-
 #### Scenario: Restart during an outage
 
 - **WHEN** tail-watch restarts while `nyc-nas` has an open incident and later recovers
 - **THEN** no second down is created and its recovery has the original down ID
+
+### Requirement: Incidents of removed targets and sinks
+
+An explicitly removed configured target SHALL close with `reason: removed`.
+An unresolved implicit target SHALL be retained until authoritative topology
+reconciliation confirms removal; completion of failed discovery attempts SHALL
+NOT count as removal. Removed sinks SHALL be skipped and logged.
 
 #### Scenario: Implicit router cannot be rediscovered
 
@@ -227,39 +283,53 @@ be retried; crash durability is not guaranteed while writes fail.
 - **WHEN** a configured target with an open incident is deleted from config
 - **THEN** a `reason: removed` recovery is committed for eligible recorded sinks
 
-#### Scenario: New outage while recovery is pending
+### Requirement: Incident persistence errors
 
-- **WHEN** a closing incident's recovery is retrying and the same target fails again
-- **THEN** a new incident opens with a new down ID, queued after the old recovery
+Persistence errors SHALL retain authoritative in-memory state, be counted and
+logged, and be retried; crash durability is not guaranteed while writes fail.
+
+#### Scenario: Incident write fails
+
+- **WHEN** writing the notification snapshot fails while `nyc-nas` has an open
+  incident
+- **THEN** the incident stays open in memory, the error is counted and logged,
+  and the write is retried
 
 ### Requirement: Per-sink incident delivery state
 
 For each incident and selected sink, the coordinator SHALL distinguish
 `pending` (queued, never attempted), `attempted` (receiver may have accepted),
 `acknowledged` (`2xx`), and `dropped`, retaining whether any attempt occurred.
-It SHALL mark a disk event attempted durably before making its request. A
-recovery generated while the down is pending or retrying SHALL be retained as
-an intent and wait behind it, except when both share an ordered batch/group
-whose attempt states are committed together. An acknowledged down SHALL make its recovery
-eligible even when filters changed. A never-attempted down that is dropped
-SHALL discard its recovery intent. If any attempt occurred but delivery was
-not acknowledged, the recovery SHALL remain eligible after the down becomes
-terminal: the receiver may have accepted a request whose response was lost.
-Receivers SHALL therefore tolerate duplicate events and resolves for unknown
-IDs. A sink filtered out of the down SHALL never receive its recovery.
+It SHALL mark a disk event attempted durably before making its request.
+Routing and delivery acknowledgments SHALL NOT rely solely on a list of
+selected sink names.
 
-Expiry, overflow and permanent failures SHALL update these states and pending
-intents atomically. Guarantees SHALL be qualified by these explicit drop
-policies; losses SHALL be logged and counted. On restart, lost memory-sink
-pending payloads SHALL be marked dropped and counted with reason `restart`;
-never-attempted downs become ineligible while attempted downs retain recovery
-eligibility. Routing and delivery acknowledgments
-SHALL NOT rely solely on a list of selected sink names.
+#### Scenario: Attempt recorded before the request
+
+- **WHEN** a disk sink starts its first attempt of a down and the snapshot commit
+  succeeds
+- **THEN** that sink's delivery state is durably `attempted` before the request
+  is made
+
+### Requirement: Recovery waits behind its down
+
+A recovery generated while the down is pending or retrying SHALL be retained as
+an intent and wait behind it, except when both share an ordered batch/group
+whose attempt states are committed together.
 
 #### Scenario: Recovery while down is retrying
 
 - **WHEN** a down gets `503`, its recovery is generated, and the down later gets `200`
 - **THEN** recovery waits and is subsequently sent to the same sink
+
+### Requirement: Recovery eligibility per sink
+
+An acknowledged down SHALL make its recovery eligible even when filters
+changed. A never-attempted down that is dropped SHALL discard its recovery
+intent. If any attempt occurred but delivery was not acknowledged, the
+recovery SHALL remain eligible after the down becomes terminal. Receivers
+SHALL therefore tolerate duplicate events and resolves for unknown IDs. A sink
+filtered out of the down SHALL never receive its recovery.
 
 #### Scenario: Down dropped before first attempt
 
@@ -269,18 +339,35 @@ SHALL NOT rely solely on a list of selected sink names.
 #### Scenario: Receiver accepted but response was lost
 
 - **WHEN** the down request times out after acceptance and eventually expires
-- **THEN** recovery is still attempted with the original down ID
+- **THEN** recovery is still attempted with the original down ID, because the
+  receiver may have accepted a request whose response was lost
+
+### Requirement: Delivery drop policies
+
+Expiry, overflow and permanent failures SHALL update the per-sink delivery states
+and pending intents atomically. Guarantees SHALL be qualified by these explicit drop
+policies; losses SHALL be logged and counted. With `state_dir`, on restart lost
+memory-sink pending payloads SHALL be marked dropped and counted with reason `restart`;
+never-attempted downs become ineligible while attempted downs retain recovery
+eligibility.
+
+#### Scenario: Memory sink restart
+
+- **WHEN** tail-watch restarts with `state_dir` set while a memory sink holds a
+  never-attempted down and an attempted down
+- **THEN** both payloads are marked dropped and counted with reason `restart`,
+  the never-attempted down's recovery becomes ineligible, and the attempted
+  down's recovery stays eligible
 
 ### Requirement: Secret handling
 
 Sink URLs, HMAC secrets, `headers_env` and `headers_setec` values and the
 heartbeat URL SHALL come only from `*_env`, `*_file` or `*_setec` keys; `*_file`
 and setec values SHALL have surrounding whitespace trimmed. tail-watch SHALL
-fail at startup when a referenced variable is unset or empty, a referenced file
-is unreadable, or a referenced setec secret is missing or its server
-unreachable, and SHALL re-read the value at send time so rotation needs no
-restart. Logs and errors SHALL show URLs only as scheme and host, with
-everything after the host replaced by `/…`.
+fail at startup when a referenced variable is unset or empty, file unreadable,
+or setec secret missing or its server unreachable, and SHALL re-read the value
+at send time. Logs and errors SHALL show a URL only as its scheme and host
+followed by `/…`.
 
 #### Scenario: Unset variable
 
@@ -291,6 +378,12 @@ everything after the host replaced by `/…`.
 
 - **WHEN** a sink sets `url_setec: slack-url` and the server has no such secret
 - **THEN** tail-watch exits non-zero naming the sink and `slack-url`
+
+#### Scenario: Rotation needs no restart
+
+- **WHEN** the file named by a sink's `url_file` is rewritten with a new URL
+  while tail-watch runs
+- **THEN** the next send uses the new value without a restart
 
 #### Scenario: Redacted log
 
@@ -307,17 +400,27 @@ tail-watch SHALL export, in the `tailwatch` namespace:
 - `tailwatch_notify_dropped_total{sink,reason}` with reason `queue_full`,
   `expired`, `permanent` or `restart`
 - `tailwatch_notify_persist_errors_total{sink}`
-- `tailwatch_notify_batch_size{sink}` histogram, for batched webhook sinks only
-- `tailwatch_notify_queue_len{sink}` gauge
-- `tailwatch_notify_latency_seconds{sink}` histogram of time from event creation
-  to confirmed delivery
-- `tailwatch_open_incidents` gauge, when `state_dir` is set
 
 #### Scenario: Failed attempt counted
 
 - **WHEN** a webhook attempt gets `503`
 - **THEN** `tailwatch_notify_failed_total{reason="http_5xx"}` increases by 1 for
   that sink
+
+### Requirement: Notification queue and latency metrics
+
+tail-watch SHALL also export, in the `tailwatch` namespace:
+
+- `tailwatch_notify_batch_size{sink}` histogram, for batched webhook sinks only
+- `tailwatch_notify_queue_len{sink}` gauge
+- `tailwatch_notify_latency_seconds{sink}` histogram of time from event creation
+  to confirmed delivery
+- `tailwatch_open_incidents` gauge, when `state_dir` is set
+
+#### Scenario: Queue length reported
+
+- **WHEN** a sink has 5 events waiting in its queue
+- **THEN** `tailwatch_notify_queue_len` for that sink is 5
 
 ### Requirement: Durable attempt identity
 

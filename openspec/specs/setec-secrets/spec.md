@@ -14,15 +14,7 @@ or state.
 Every config key that accepts a secret through `*_env` or `*_file` SHALL also
 accept a `*_setec` form holding the name of a secret on a setec server: `url_setec`
 for sink and heartbeat URLs, `secret_setec` for the webhook HMAC key, and
-`headers_setec` (map of header name to secret name) for webhook headers. A
-secret SHALL have exactly one source; setting more than one of `*_env`,
-`*_file` and `*_setec` for the same secret SHALL fail config loading with an
-error naming the sink and the keys. The `collector.setec` section SHALL accept
-`server` (an `https` URL, required when any `*_setec` key is set) and
-`poll_interval` (default `5m`, at least `1m`). A `*_setec` key without
-`collector.setec.server` SHALL fail config loading, naming the key. A
-`collector.setec` section that no key uses SHALL be accepted and SHALL NOT
-build a setec client.
+`headers_setec` (map of header name to secret name) for webhook headers.
 
 #### Scenario: Sink URL from setec
 
@@ -30,10 +22,34 @@ build a setec client.
   `collector.setec.server` is `https://setec.example.ts.net`
 - **THEN** the sink posts to the URL stored in setec under that name
 
+#### Scenario: Existing config unchanged
+
+- **WHEN** a config sets only `*_env` and `*_file` keys and no `collector.setec`
+- **THEN** tail-watch behaves exactly as before and builds no setec client
+
+### Requirement: One source per secret
+
+A secret SHALL have exactly one source; setting more than one of `*_env`,
+`*_file` and `*_setec` for the same secret SHALL fail config loading with an
+error naming the sink and the keys.
+
 #### Scenario: Two sources for one secret
 
 - **WHEN** a webhook sink sets `url_env: OPS_URL` and `url_setec: ops-url`
 - **THEN** config loading fails with an error naming the sink and both keys
+
+#### Scenario: Mixed sources across secrets
+
+- **WHEN** one sink sets `url_env` and another sets `url_setec`
+- **THEN** both load, and each secret is read from its own source
+
+### Requirement: Setec server section
+
+The `collector.setec` section SHALL accept `server` (an `https` URL, required
+when any `*_setec` key is set) and `poll_interval` (default `5m`, at least
+`1m`). A `*_setec` key without `collector.setec.server` SHALL fail config
+loading, naming the key. A `collector.setec` section that no key uses SHALL be
+accepted and SHALL NOT build a setec client.
 
 #### Scenario: No server configured
 
@@ -41,30 +57,20 @@ build a setec client.
 - **THEN** config loading fails with an error naming the sink and
   `collector.setec.server`
 
-#### Scenario: Mixed sources across secrets
+#### Scenario: Unused setec section
 
-- **WHEN** one sink sets `url_env` and another sets `url_setec`
-- **THEN** both load, and each secret is read from its own source
-
-#### Scenario: Existing config unchanged
-
-- **WHEN** a config sets only `*_env` and `*_file` keys and no `collector.setec`
-- **THEN** tail-watch behaves exactly as before and builds no setec client
+- **WHEN** `collector.local_only` is not `true`, `collector.setec.server` is set and no
+  `*_setec` key is set
+- **THEN** config loading succeeds and no setec client is built
 
 ### Requirement: Setec startup and reads
 
 When any `*_setec` key is set, tail-watch SHALL build one setec store before
 the prober starts, declaring every setec secret the config names, and SHALL
-reach the server through the collector's `netEnv` dialer. The store SHALL hold
-secrets in memory only; tail-watch SHALL NOT configure a persistent cache. It
-SHALL wait up to 30 seconds for every declared secret and SHALL exit non-zero
-if the server is unreachable or a secret is missing or empty, with an error
-naming the secret and the server host, as for an unset `*_env` variable. A
-value SHALL have surrounding whitespace trimmed, as `*_file` values are. At
-send time tail-watch SHALL read the store's current value, and the store SHALL
-poll the server every `poll_interval`, so a value changed in setec reaches the
-next delivery after the next poll with no restart. When a poll fails, tail-watch
-SHALL keep delivering with the last good value and log the failure at `warn`.
+reach the server through the collector's `netEnv` dialer. It SHALL wait up to
+30 seconds for every declared secret and SHALL exit non-zero if the server is
+unreachable or a secret is missing or empty, with an error naming the secret
+and the server host, as for an unset `*_env` variable.
 
 #### Scenario: Server unreachable at startup
 
@@ -77,6 +83,16 @@ SHALL keep delivering with the last good value and log the failure at `warn`.
 - **WHEN** `heartbeat.url_setec: hb-url` names a secret the server does not have
 - **THEN** tail-watch exits non-zero naming `hb-url`
 
+### Requirement: Setec reads at send time
+
+When any `*_setec` key is set, at send time tail-watch SHALL read the store's current
+value, and the store
+SHALL poll the server every `poll_interval`, so a value changed in setec reaches
+the next delivery after the next poll with no restart. When a poll fails,
+tail-watch SHALL keep delivering with the last good value and log the failure
+at `warn`. A value SHALL have surrounding whitespace trimmed, as `*_file` values
+are.
+
 #### Scenario: Rotation
 
 - **WHEN** the secret behind `url_setec` changes in setec and one `poll_interval`
@@ -88,6 +104,11 @@ SHALL keep delivering with the last good value and log the failure at `warn`.
 
 - **WHEN** a poll fails after startup
 - **THEN** deliveries continue with the last good value and a warning is logged
+
+### Requirement: Setec store is memory only
+
+The setec store SHALL hold secrets in memory only; tail-watch SHALL NOT
+configure a persistent cache.
 
 #### Scenario: Nothing written to disk
 

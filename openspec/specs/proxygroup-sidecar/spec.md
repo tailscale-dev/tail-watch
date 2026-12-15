@@ -36,9 +36,7 @@ The injected container SHALL run tail-watch in local-only mode with its config r
 from the ConfigMap `tail-watch-<name>` in the pod's namespace, key `tail-watch.yaml`,
 where `<name>` is the pod's `tailscale.com/parent-resource` label, mounted read-only.
 Targets in that config SHALL name the cluster Services the ProxyGroup forwards to,
-for example `web.apps.svc.cluster.local` with `tcp:` or `http:` checks. Secrets for
-notification sinks SHALL come from a Kubernetes Secret through environment variables,
-using the existing `*_env` keys, and SHALL NOT appear in the ConfigMap.
+for example `web.apps.svc.cluster.local` with `tcp:` or `http:` checks.
 
 #### Scenario: Config follows the ProxyGroup name
 
@@ -52,6 +50,17 @@ using the existing `*_env` keys, and SHALL NOT appear in the ConfigMap.
 - **THEN** the pod is still created, the `tail-watch` container reports the missing
   config, and the `tailscale` container runs, serves traffic and keeps the Service
   advertised as it would without the sidecar
+
+### Requirement: Sidecar sink secrets stay out of the ConfigMap
+
+Secrets for notification sinks SHALL come from a Kubernetes Secret through environment
+variables, using the existing `*_env` keys, and SHALL NOT appear in the ConfigMap.
+
+#### Scenario: Webhook URL from a Secret
+
+- **WHEN** the sidecar config's sink sets `url_env: SLACK_WEBHOOK_URL`
+- **THEN** the `tail-watch` container gets `SLACK_WEBHOOK_URL` from a Kubernetes
+  Secret through its environment, and the ConfigMap does not contain the URL
 
 ### Requirement: Proxy isolation
 
@@ -83,15 +92,25 @@ non-root user, so the admin can see and bound what opting in costs.
 ### Requirement: Documented injection methods
 
 The documentation SHALL describe, with the same opt-in label and ConfigMap contract,
-four ways to inject the sidecar so the admin can choose: a MutatingAdmissionPolicy;
-a Kyverno ClusterPolicy that mutates Pods on create with policy autogeneration for
-pod controllers turned off; a custom mutating admission webhook, giving the
-AdmissionReview contract, the JSON patch, the webhook configuration and TLS setup, and
-example handler code; and freeze-and-patch, marked as evaluation only because the
-operator reconciles nothing while it is scaled to zero. Each method SHALL state the
-Kubernetes and component versions it needs and how its failure policy keeps proxy pods
-starting. The repository SHALL ship example manifests for the MutatingAdmissionPolicy,
-Kyverno and freeze-and-patch methods, and no injector image.
+four ways to inject the sidecar so the admin can choose: a MutatingAdmissionPolicy, a
+Kyverno ClusterPolicy, a custom mutating admission webhook, and freeze-and-patch. Each
+method SHALL state the Kubernetes and component versions it needs and how its failure
+policy keeps proxy pods starting.
+
+#### Scenario: Admin picks a custom webhook
+
+- **WHEN** an admin builds an injector from the documented contract and example code
+- **THEN** it produces the same pod as the other methods for the same opt-in label
+  and ConfigMap name
+
+### Requirement: Per-method injection details
+
+The documented Kyverno ClusterPolicy SHALL mutate Pods on create with policy
+autogeneration for pod controllers turned off. The custom mutating admission webhook
+method SHALL give the AdmissionReview contract, the JSON patch, the webhook
+configuration and TLS setup, and example handler code. Freeze-and-patch SHALL be
+marked as evaluation only because the operator reconciles nothing while it is scaled
+to zero.
 
 #### Scenario: Admin picks Kyverno
 
@@ -99,11 +118,16 @@ Kyverno and freeze-and-patch methods, and no injector image.
   ProxyGroup in
 - **THEN** the ProxyGroup's pods get the sidecar and the StatefulSet is not mutated
 
-#### Scenario: Admin picks a custom webhook
+### Requirement: Shipped injection examples
 
-- **WHEN** an admin builds an injector from the documented contract and example code
-- **THEN** it produces the same pod as the other methods for the same opt-in label
-  and ConfigMap name
+The repository SHALL ship example manifests for the MutatingAdmissionPolicy, Kyverno
+and freeze-and-patch methods, and no injector image.
+
+#### Scenario: Examples in the repository
+
+- **WHEN** an admin looks in the repository for injection examples
+- **THEN** it finds manifests for the MutatingAdmissionPolicy, Kyverno and
+  freeze-and-patch methods, and no injector image
 
 ### Requirement: Detect a broken proxy-to-workload hop
 

@@ -27,28 +27,12 @@ NOT connect to tailscaled at all and SHALL ignore `--socket`.
 
 ### Requirement: Startup preflight
 
-Before scheduling checks, tail-watch SHALL confirm that tailscaled is reachable and
-its backend state is `Running`, and SHALL exit non-zero with an actionable
+Unless `collector.local_only` is `true`, before scheduling checks tail-watch SHALL
+confirm that tailscaled is reachable and its backend state is `Running`, and SHALL exit non-zero with an actionable
 error otherwise. It SHALL log the collector's hostname, Tailscale IPs and tags.
 It SHALL log a warning when the node lacks the `tag:monitor` tag, and a warning
 when the host uses an exit node, because alerts would then depend on that exit
-node. For `network: tailnet` targets behind subnet routers on Linux, preflight
-SHALL verify route acceptance is enabled and report an actionable error naming
-`tailscale set --accept-routes` otherwise. It SHALL reject userspace-networking
-tailscaled for this kernel-mode runtime. A route advertised in presence SHALL
-NOT be treated as proof of an installed host route. Deployment documentation
-SHALL require checking the effective route for each remote subnet and selecting
-`network: local` explicitly for locally monitored LANs.
-
-When `collector.local_only` is `true`, preflight SHALL skip every tailscaled check
-above, SHALL log the hostname and that it runs in local-only mode, and SHALL use the
-hostname as the collector identity, so notifications carry `collector.name` and omit
-`collector.tailscale_ip`.
-
-#### Scenario: Subnet routes not accepted
-
-- **WHEN** a Linux collector has a remote subnet target but does not accept routes
-- **THEN** startup fails with the route-acceptance instruction before checks run
+node. It SHALL reject userspace-networking tailscaled.
 
 #### Scenario: tailscaled not running
 
@@ -67,6 +51,27 @@ hostname as the collector identity, so notifications carry `collector.name` and 
 - **WHEN** the host has an active exit node
 - **THEN** tail-watch starts and logs a warning that notifications will route
   through the exit node
+
+### Requirement: Subnet route acceptance preflight
+
+For `network: tailnet` targets behind subnet routers on Linux, preflight
+SHALL verify route acceptance is enabled and report an actionable error naming
+`tailscale set --accept-routes` otherwise. A route advertised in presence SHALL
+NOT be treated as proof of an installed host route. Deployment documentation
+SHALL require checking the effective route for each remote subnet and selecting
+`network: local` explicitly for locally monitored LANs.
+
+#### Scenario: Subnet routes not accepted
+
+- **WHEN** a Linux collector has a remote subnet target but does not accept routes
+- **THEN** startup fails with the route-acceptance instruction before checks run
+
+### Requirement: Local-only preflight
+
+When `collector.local_only` is `true`, preflight SHALL skip every tailscaled check in "Startup preflight" and "Subnet route
+acceptance preflight", SHALL log the hostname and that it runs in local-only mode, and SHALL use the
+hostname as the collector identity, so notifications carry `collector.name` and omit
+`collector.tailscale_ip`.
 
 #### Scenario: Local-only startup without tailscaled
 
