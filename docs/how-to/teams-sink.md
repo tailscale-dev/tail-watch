@@ -35,7 +35,8 @@ outside the config. Never put it in the YAML.
 ## Add the sink
 
 1. Add a sink to the config. `url_env` names the environment variable that
-   holds the URL; use `url_file` for a file instead:
+   holds the URL; use `url_file` for a file or `url_setec` for a
+   [setec](setec-secrets.md) secret instead:
 
    ```yaml
    sinks:
@@ -58,8 +59,8 @@ outside the config. Never put it in the YAML.
    - `queue: disk` needs `collector.state_dir`. With the default
      `queue: memory`, an event still waiting in the group window is lost when
      tail-watch restarts. Use `disk` if an alert must survive a restart.
-   - A Teams sink rejects `batch`, `max_batch`, `secret_*`, `headers_env` and
-     `mention_on_page`. A route's `mention` is not printed on a card; page
+   - A Teams sink rejects `batch`, `max_batch`, `secret_*`, `headers_env`,
+     `headers_setec` and `mention_on_page`. A route's `mention` is not printed on a card; page
      severity shows as the red `Attention` headline instead.
 2. Validate the file. `check-config` prints each sink's name, type, filters
    and queue mode, never a secret. It does not read the secret variables:

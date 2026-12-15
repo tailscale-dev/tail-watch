@@ -11,7 +11,8 @@ Prerequisites:
 
 ## Add the sink
 
-1. Add a sink. Secrets come only from environment variables or files:
+1. Add a sink. Secrets come only from environment variables, files, or
+   [setec](setec-secrets.md), never from the config file:
 
    ```yaml
    sinks:
@@ -31,11 +32,11 @@ Prerequisites:
        max_batch: 100
    ```
 
-   - `secret_env` (or `secret_file`) is the HMAC key. Without it requests are
-     unsigned, and tail-watch logs `webhook sink is unsigned: no secret_env
-     or secret_file`.
+   - `secret_env` (or `secret_file` or `secret_setec`) is the HMAC key. Without
+     it requests are unsigned, and tail-watch logs `webhook sink is unsigned: no
+     secret_env, secret_file or secret_setec`.
    - `headers_env` maps a header name to the environment variable holding its
-     value.
+     value. `headers_setec` maps it to a setec secret instead.
    - `queue: disk` needs `collector.state_dir`.
    - `batch: true` waits `group_wait` after the first queued event, or until
      `max_batch` events are waiting, and sends one request.
@@ -66,7 +67,7 @@ Each event is one `POST` with these headers:
 - `User-Agent: tail-watch/<version>`
 - `Tail-Watch-Event-Id`, or `Tail-Watch-Batch-Id` for a batched sink
 - `Tail-Watch-Signature: t=<unix seconds>,v1=<hex>` when a secret is set
-- any `headers_env` headers
+- any `headers_env` or `headers_setec` headers
 
 Redirects are not followed and each request times out after 10s. A batched
 request has the body `{"version": 1, "batch_id": "bat_...", "events": [...]}`.

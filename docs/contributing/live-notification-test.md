@@ -113,17 +113,77 @@ default `queue: memory` loses events still waiting in the group window.
 
 ## Bringing up only the tailnet side
 
-To bring up only the tailnet side, without the collector process or any scenario, use
-`scripts/live-stack.sh up`. It mints ephemeral keys from the pulumi env, starts the
-collector's tailscale node, the four fixture nodes, and the LAN router, approves the LAN
-route, and prints each node's address. `scripts/live-stack.sh down` removes the containers
-and deletes that stack's devices.
+To bring up only the tailnet side, without any scenario, use `scripts/live-stack.sh up`.
+It mints ephemeral keys from the pulumi env, starts the collector's tailscale node, the
+four fixture nodes and the LAN router, approves the LAN route, and prints each node's
+address. It also starts two helpers that the test itself does not use:
 
-Set `TAIL_WATCH_LIVE_SETEC=1` to add the setec server to that stack. `up` then also prints
-the server's name and how to seed a secret through the `setec-cli` service.
+- `fx-tls`: nginx on port 8443 in `fx-http`'s namespace, so it has that node's address.
+  Its self-signed certificate expires in `TS_FX_TLS_DAYS` days (default 10), so a target
+  needs `insecure_tls: true`, and a `tls:` window longer than the certificate fails.
+  Stop the container to fail the handshake instead.
+- `receiver`: a webhook and heartbeat receiver on `127.0.0.1:9200` in the collector's
+  namespace. It appends every request to `/tmp/events.log`.
 
-Set `TAIL_WATCH_LIVE_MUTUAL=1` and `TAIL_WATCH_LIVE_TAG=tag:monitor` to add a second
-collector node, `<project>-peer`, with tailnet DNS on, for
-[Watch the watcher with a second collector](../how-to/watch-the-watcher.md). `up` then
-prints how to start `tail-watch-peer` with its own config, and `down` deletes the node.
-Only a tagged node can host a Service, so the tag is required.
+`up` then writes a demo config to `$TMPDIR/tail-watch-live-stack/tail-watch.yaml` (or
+`TAIL_WATCH_LIVE_DIR`) that uses every check kind, a parent, a route, a warn-severity
+target, the UI on `0.0.0.0:9109`, a disk-queued webhook sink to the receiver and a
+heartbeat. Every target starts `UP`. The config is
+`cmd/tail-watch/testdata/live-stack-demo.yaml` with the fixtures' addresses filled in, and
+`TestLiveStackDemoConfig` fails when it stops using a check kind, so add each new kind there.
+
+```bash
+scripts/live-stack.sh up
+scripts/live-stack.sh collector                    # build this checkout and start tail-watch
+scripts/live-stack.sh compose logs -f tail-watch
+scripts/live-stack.sh compose exec receiver cat /tmp/events.log
+scripts/live-stack.sh compose pause lan-router     # nyc-router DOWN, nyc-nas SUPPRESSED
+scripts/live-stack.sh down
+```
+
+`collector` rebuilds the image and recreates the container, so run it again after a code
+or config change; set `TAIL_WATCH_CONFIG_FILE` to start it on another file. `compose`
+runs any `docker compose` command against the stack's containers. `collector` prints the
+UI address, the `tailscale` container's bridge IP, which opens from WSL. A collector
+running as `tag:monitor` reaches port 8443 only after the `tcp:8443` grant in
+`snippet.hujson` is merged.
+
+`scripts/live-stack.sh down` removes the containers and deletes that stack's devices.
+
+### Retake the UI screenshots
+
+The images in `docs/images/` come from this stack, so their addresses and states agree.
+Run `up`, then `collector` with `TAIL_WATCH_CONFIG_FILE` set to a config holding:
+
+- Targets `nyc-router` (`tsping` on `lan-router`), `nyc-nas` (`icmp` on `10.10.53.1`,
+  parent `nyc-router`) and `web` (`tcp:8080` and `tls:8443|7d|warn` on `fx-http`,
+  `insecure_tls: true`).
+- Sinks `ops-webhook`, `ops-slack` (min `warn`), `ops-teams` (min `warn`, sites `lab`) and
+  `ops-pagerduty` (min `page`, sites `dc1`), and a config route `db-team` (`page`,
+  `ops-pagerduty` and `ops-slack`).
+
+Export `SLACK_WEBHOOK_URL=http://127.0.0.1:9200/slack`,
+`TEAMS_WEBHOOK_URL=http://127.0.0.1:9200/teams` and any `PD_ROUTING_KEY` before
+`collector`. Slack and Teams then post to the receiver, and no monitor is in site `dc1`, so
+PagerDuty, which always posts to the real Events API, never sends.
+
+Through the UI or `POST /api/v1/routes` and `/api/v1/targets`, add a UI route `lab-team`
+(`warn`, `ops-slack` and `ops-teams`, mention `@lab-oncall`) and the UI monitors
+`pg-primary` (`tcp:9000` on `fx-tcp`, route `db-team`), `lab-printer` (`tsping` on
+`fx-tsping`, route `lab-team`) and `lab-nas` (`icmp` and `key-expiry:14d` on `fx-icmp`).
+Use a 1152-pixel-wide viewport, at which no list column wraps:
+
+| Image | What to capture |
+| --- | --- |
+| `monitor-ui-routes.png` | `/ui/#routes`, full page |
+| `monitor-ui-check-result.png` | The Add monitor dialog for `lab-camera` on `fx-http`, route `lab-team`, checks `icmp`, `tcp:445` and `tls:8443\|14d\|warn` with certificate verification skipped, after **Check** |
+| `monitor-ui-probe-confirm.png` | The **Some checks failed** dialog after **Save** on that form |
+| `monitor-ui-form-error.png` | The same dialog after **No, let me edit**, the TCP port set to `70000`, and **Save** |
+| `monitor-ui-routing.png` | A new dialog for `pg-replica` on `fx-tcp`, site `lab`, route `db-team`, `tcp:9000` |
+| `monitor-ui-peers.png` | A new dialog with `10.10.53.1` typed into Address |
+| `monitor-ui-list.png` | The list, full page, after pausing `lan-router` and `fx-tsping` |
+| `monitor-ui-delete-down.png` | **Delete** on `lab-printer` while it is `DOWN` |
+
+Take the dialogs as element screenshots, in a viewport tall enough (about 1300 pixels)
+that the dialog does not scroll. Reload the page after a `collector` rebuild, or the
+browser keeps the old embedded UI.

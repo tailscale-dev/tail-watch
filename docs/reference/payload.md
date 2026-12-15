@@ -201,6 +201,7 @@ Each request is a `POST` with these headers:
 | `Tail-Watch-Batch-Id` | The `batch_id`. Sent when `batch` is `true`. |
 | `Tail-Watch-Signature` | The signature. Sent when the sink has a secret. |
 | any `headers_env` name | The value of the environment variable it names. |
+| any `headers_setec` name | The value of the setec secret it names. |
 
 Redirects are not followed and each request times out after 10 seconds.
 
@@ -236,7 +237,7 @@ in it is counted.
 
 ## Signature
 
-With `secret_env` or `secret_file`, each request carries:
+With `secret_env`, `secret_file` or `secret_setec`, each request carries:
 
 ```text
 Tail-Watch-Signature: t=<unix seconds>,v1=<hex>

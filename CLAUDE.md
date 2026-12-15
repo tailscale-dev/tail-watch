@@ -282,8 +282,14 @@
   are never dropped on submit so a server `checks[i]` error is row `i`, and an HTTP row's
   host always comes from Address.
 - To look at the UI against real nodes, use `scripts/live-stack.sh up` (not a host
-  tailnet), run the collector container with `ui: true` and `listen: 0.0.0.0:9109`, and open
-  the tailscale container's bridge IP from WSL. Run `down` afterwards to delete the devices.
+  tailnet), then `scripts/live-stack.sh collector`: `up` fills in
+  `testdata/live-stack-demo.yaml` (every check kind, a route, `ui: true` on `0.0.0.0:9109`;
+  a new check kind must be added there or `TestLiveStackDemoConfig` fails) and `collector`
+  rebuilds and starts tail-watch
+  on it and prints the bridge-IP UI address, which opens from WSL. Run `down` afterwards to
+  delete the devices. Every image in `docs/images/` is taken from this stack with the
+  Playwright MCP; the config and the capture list are in
+  `docs/contributing/live-notification-test.md`.
 
 ## Live notification test
 
@@ -305,6 +311,12 @@
   use the tailscale image, not alpine: a locally cached `alpine` may be arm64 and `sh` then
   fails with `exec format error`. Passed live on 2026-10-17 (about 2 minutes). The collector's
   tailscale node needs `TS_ACCEPT_DNS` on (`TS_LIVE_ACCEPT_DNS`) to resolve its name.
+- `live-stack.sh` also starts `fx-tls` (nginx on 8443 in `fx-http`'s namespace, self-signed
+  certificate valid `TS_FX_TLS_DAYS` days, default 10) and `receiver` (a webhook and
+  heartbeat sink on `127.0.0.1:9200` beside the collector, logging to `/tmp/events.log`).
+  The live tests start neither. Run compose against the stack with
+  `scripts/live-stack.sh compose ...`: plain `docker compose` cannot parse the files
+  without the `TS_KEY_*` variables.
 - `TestLiveAuthzWhoIs` (`TAIL_WATCH_LIVE_AUTHZ=1`, caller in `TAIL_WATCH_LIVE_CALLER`)
   asks the live-stack container's tailscaled `WhoIs` and `WhoIsForService` and
   logs the capability maps. It never uses the host client. The policy and the
