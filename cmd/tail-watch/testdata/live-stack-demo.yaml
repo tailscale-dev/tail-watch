@@ -1,0 +1,64 @@
+# The demo config scripts/live-stack.sh up writes, with @LAN_IP@, @HTTP_IP@ and
+# @TCP_IP@ replaced by the fixtures' Tailscale addresses. Every target starts UP.
+# Edit the written copy freely, then run scripts/live-stack.sh collector to
+# restart tail-watch on it. TestLiveStackDemoConfig keeps this file loading and
+# using every check kind.
+collector:
+  listen: 0.0.0.0:9109
+  state_dir: /var/lib/tail-watch
+  ui: true
+
+defaults:
+  interval: 10s
+  timeout: 3s
+  fail_threshold: 3
+  recover_threshold: 2
+
+targets:
+  - name: nyc-router
+    addr: "@LAN_IP@"
+    site: nyc
+    checks: [tsping]
+
+  - name: nyc-router-key
+    addr: "@LAN_IP@"
+    site: nyc
+    severity: warn
+    checks: ["key-expiry:14d"]
+
+  - name: nyc-nas
+    addr: 10.10.53.1
+    site: nyc
+    parent: nyc-router
+    checks: [icmp]
+
+  - name: web
+    addr: "@HTTP_IP@"
+    site: lab
+    insecure_tls: true
+    checks:
+      - "http:http://@HTTP_IP@:8080/|tail-watch-ok"
+      - "tls:8443|7d|warn"
+      - "tls:8443|3d"
+
+  - name: build-box
+    addr: "@TCP_IP@"
+    site: lab
+    route: lab-team
+    checks: [icmp, "tcp:9000"]
+
+routes:
+  - name: lab-team
+    severity: warn
+    sinks: [ops-webhook]
+
+sinks:
+  - name: ops-webhook
+    type: webhook
+    url_env: OPS_WEBHOOK_URL
+    group_wait: 5s
+    queue: disk
+
+heartbeat:
+  url_env: HEARTBEAT_URL
+  interval: 1m
