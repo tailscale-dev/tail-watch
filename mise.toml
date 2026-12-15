@@ -4,7 +4,7 @@ golangci-lint = "2.15.0"
 goreleaser = "2.20.5"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
 bun = "1.4.5"
-"npm:@fission-ai/openspec" = "1.14.0"
+"npm:@fission-ai/openspec" = "2.4.1"
 
 [settings]
 npm.package_manager = "bun"
