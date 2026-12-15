@@ -39,8 +39,12 @@ func TestNotifyMetricsAfterScriptedRun(t *testing.T) {
 	eventually(t, func() bool {
 		return h.sinks["plain"].callCount() == 2 && h.sinks["batch"].callCount() == 1
 	})
+	// An ack records the latency after the sink returns and refreshes the queue
+	// length last, so wait for both rather than only for the sent counter.
 	eventually(t, func() bool {
-		return testutil.ToFloat64(h.n.m.sentC.WithLabelValues("plain", "target.down")) == 1
+		return testutil.ToFloat64(h.n.m.sentC.WithLabelValues("plain", "target.down")) == 1 &&
+			testutil.CollectAndCount(h.n.m.latencyH) >= 2 &&
+			testutil.ToFloat64(h.n.m.queueLenG.WithLabelValues("plain")) == 0
 	})
 
 	if n := testutil.ToFloat64(h.n.m.failedC.WithLabelValues("plain", failHTTP5xx)); n != 1 {

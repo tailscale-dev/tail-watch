@@ -99,10 +99,12 @@ func TestRetryScheduleUnderClock(t *testing.T) {
 		}}, stateDir: "", tags: nil, intake: 0, clock: nil,
 	})
 	h.start(t)
-	h.n.ObserveTransition(downTransition(1, h.clock.Now()))
 	f := h.sinks["a"]
+	// Read the timer count before the step that arms the next retry timer: a
+	// worker that runs first would otherwise arm it before the count is taken.
+	before := h.clock.timers.Load()
+	h.n.ObserveTransition(downTransition(1, h.clock.Now()))
 	for i, wait := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second} {
-		before := h.clock.timers.Load()
 		eventually(t, func() bool { return f.callCount() == i+1 })
 		h.clock.waitTimers(t, before)
 		h.clock.Advance(wait - time.Millisecond)
@@ -110,6 +112,7 @@ func TestRetryScheduleUnderClock(t *testing.T) {
 		if f.callCount() != i+1 {
 			t.Fatalf("retry %d fired before %s", i+1, wait)
 		}
+		before = h.clock.timers.Load()
 		h.clock.Advance(time.Millisecond)
 	}
 	eventually(t, func() bool { return f.callCount() == 4 })
