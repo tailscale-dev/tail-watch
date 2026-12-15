@@ -1162,3 +1162,307 @@ func TestCheckLeafMarksExpired(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyExpiryCheck(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC)
+	clk := tstest.NewClock(tstest.ClockOpts{
+		Start:            start,
+		Step:             0,
+		TimerChannelSize: 0,
+		FollowRealTime:   false,
+	})
+	day := 24 * time.Hour
+
+	routerRoutes := views.SliceOf([]netip.Prefix{netip.MustParsePrefix("10.20.0.0/24")})
+	exp := func(d time.Duration) *time.Time {
+		t := start.Add(d)
+		return &t
+	}
+	noExpPeer := &ipnstate.PeerStatus{
+		NodeID:       10,
+		HostName:     "forever",
+		DNSName:      "forever.tailnet.ts.net.",
+		TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.10")},
+	}
+	validPeer := &ipnstate.PeerStatus{
+		NodeID:       11,
+		HostName:     "valid-host",
+		DNSName:      "valid.tailnet.ts.net.",
+		TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.11")},
+		KeyExpiry:    exp(8 * day),
+	}
+	exactPeer := &ipnstate.PeerStatus{
+		NodeID:       12,
+		HostName:     "exact",
+		DNSName:      "exact.tailnet.ts.net.",
+		TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.12")},
+		KeyExpiry:    exp(240 * time.Hour),
+	}
+	soonPeer := &ipnstate.PeerStatus{
+		NodeID:       13,
+		HostName:     "soon",
+		DNSName:      "soon.tailnet.ts.net.",
+		TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.13")},
+		KeyExpiry:    exp(6 * day),
+	}
+	pastPeer := &ipnstate.PeerStatus{
+		NodeID:       14,
+		HostName:     "past",
+		DNSName:      "past.tailnet.ts.net.",
+		TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.14")},
+		KeyExpiry:    exp(-time.Hour),
+	}
+	flagExpiredPeer := &ipnstate.PeerStatus{
+		NodeID:       15,
+		HostName:     "flagged",
+		DNSName:      "flagged.tailnet.ts.net.",
+		TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.15")},
+		Expired:      true,
+	}
+	router := &ipnstate.PeerStatus{
+		NodeID:        16,
+		HostName:      "nyc-router",
+		DNSName:       "nyc-router.tailnet.ts.net.",
+		TailscaleIPs:  []netip.Addr{netip.MustParseAddr("100.64.0.16")},
+		PrimaryRoutes: &routerRoutes,
+	}
+	st := statusWith(noExpPeer, validPeer, exactPeer, soonPeer, pastPeer, flagExpiredPeer, router)
+	st.Self = &ipnstate.PeerStatus{
+		NodeID:       1,
+		HostName:     "collector",
+		DNSName:      "collector.tailnet.ts.net.",
+		TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.1")},
+		KeyExpiry:    exp(5 * day),
+	}
+
+	tests := []struct {
+		name    string
+		check   string
+		addr    string
+		wantErr string
+	}{
+		{"key expiry disabled passes", "key-expiry", "forever.tailnet.ts.net", ""},
+		{"valid beyond 7d passes", "key-expiry", "valid.tailnet.ts.net", ""},
+		{"exact 240h passes", "key-expiry:240h", "exact", ""},
+		{
+			"241h window fails at 240h",
+			"key-expiry:241h",
+			"exact",
+			"node key expires " + start.Add(240*time.Hour).UTC().Format(time.RFC3339),
+		},
+		{
+			"10d inside 14d warn tier",
+			"key-expiry:14d|warn",
+			"exact",
+			"node key expires " + start.Add(240*time.Hour).UTC().Format(time.RFC3339) + ": exact.tailnet.ts.net",
+		},
+		{"10d outside 3d page tier", "key-expiry:3d|page", "exact", ""},
+		{
+			"inside 7d by ip",
+			"key-expiry",
+			"100.64.0.13",
+			"node key expires " + start.Add(6*day).UTC().Format(time.RFC3339) + ": soon.tailnet.ts.net",
+		},
+		{"valid beyond 7d by hostname", "key-expiry", "valid-host", ""},
+		{
+			"already expired by timestamp",
+			"key-expiry",
+			"past",
+			"node key expired " + start.Add(-time.Hour).UTC().Format(time.RFC3339) + ": past.tailnet.ts.net",
+		},
+		{"already expired by flag", "key-expiry", "flagged", "node key expired: flagged.tailnet.ts.net"},
+		{
+			"self resolves via status",
+			"key-expiry",
+			"100.64.0.1",
+			"node key expires " + start.Add(5*day).UTC().Format(time.RFC3339) + ": collector.tailnet.ts.net",
+		},
+		{
+			"subnet route does not match",
+			"key-expiry",
+			"10.20.0.50",
+			"no peer matches 10.20.0.50; key-expiry requires a tailnet peer",
+		},
+		{
+			"unknown name fails",
+			"key-expiry",
+			"missing-node",
+			"no peer matches missing-node; key-expiry requires a tailnet peer",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			runKeyExpiryTrial(t, clk, st, keyTarget(tt.addr), tt.check, tt.wantErr)
+		})
+	}
+}
+
+func keyTarget(addr string) *Target {
+	return &Target{
+		Name: "peer", Addr: addr, Network: NetworkTailnet,
+		Site: "", Severity: SeverityPage, Parent: "", InsecureTLS: false,
+		Interval: 0, Timeout: 0, FailThreshold: 0, RecoverThreshold: 0,
+		FlapLimit: 0, FlapWindow: 0, Checks: nil, Implicit: false,
+		Dynamic: false, StableID: "", NodeID: 0, Route: "",
+	}
+}
+
+func runKeyExpiryTrial(
+	t *testing.T, clk tstime.Clock, st *ipnstate.Status, target *Target, checkStr, wantErr string,
+) {
+	t.Helper()
+	resolver := statusResolver(st)
+	chk := mustCheck(t, checkStr).(keyExpiryCheck)
+	chk.clock = clk
+	chk.resolver = resolver
+	res, err := chk.Run(context.Background(), new(fakeEnv), target)
+	if wantErr == "" {
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if res.Check != checkStr {
+			t.Fatalf("check %q, want %q", res.Check, checkStr)
+		}
+		return
+	}
+	if err == nil || !strings.Contains(err.Error(), wantErr) {
+		t.Fatalf("err = %v, want %q", err, wantErr)
+	}
+}
+
+func TestKeyExpiryPresenceAndStatus(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC)
+	clk := tstest.NewClock(tstest.ClockOpts{
+		Start:            start,
+		Step:             0,
+		TimerChannelSize: 0,
+		FollowRealTime:   false,
+	})
+	day := 24 * time.Hour
+	exp := func(d time.Duration) *time.Time {
+		tm := start.Add(d)
+		return &tm
+	}
+	validPeer := &ipnstate.PeerStatus{
+		NodeID:       11,
+		HostName:     "valid-host",
+		DNSName:      "valid.tailnet.ts.net.",
+		TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.11")},
+		KeyExpiry:    exp(8 * day),
+	}
+	soonPeer := &ipnstate.PeerStatus{
+		NodeID:       13,
+		HostName:     "soon",
+		DNSName:      "soon.tailnet.ts.net.",
+		TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.13")},
+		KeyExpiry:    exp(6 * day),
+	}
+	flaggedPeer := &ipnstate.PeerStatus{
+		NodeID:       15,
+		HostName:     "flagged",
+		DNSName:      "flagged.tailnet.ts.net.",
+		TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.15")},
+		Expired:      true,
+	}
+	clonePeer := &ipnstate.PeerStatus{
+		NodeID:       17,
+		HostName:     "collector",
+		DNSName:      "collector-1.tailnet.ts.net.",
+		TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.17")},
+		KeyExpiry:    exp(30 * day),
+	}
+	st := statusWith(validPeer, soonPeer, flaggedPeer, clonePeer)
+	st.Self = &ipnstate.PeerStatus{
+		NodeID:       1,
+		HostName:     "collector",
+		DNSName:      "collector.tailnet.ts.net.",
+		TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.1")},
+		KeyExpiry:    exp(5 * day),
+	}
+
+	t.Run("seeded presence resolves peer without status and falls back for self", func(t *testing.T) {
+		t.Parallel()
+		pres := newPresence(nil, clk, nil)
+		pres.apply(ipn.Notify{InitialStatus: st})
+		var statusCalls int
+		resolver := newTSResolver(clk, nil, func(context.Context) (*ipnstate.Status, error) {
+			statusCalls++
+			return st, nil
+		})
+		resolver.presence = pres
+
+		chk := mustCheck(t, "key-expiry").(keyExpiryCheck)
+		chk.clock = clk
+		chk.resolver = resolver
+		if _, err := chk.Run(context.Background(), new(fakeEnv), keyTarget("100.64.0.11")); err != nil {
+			t.Fatalf("peer in presence failed: %v", err)
+		}
+		_, err := chk.Run(context.Background(), new(fakeEnv), keyTarget("100.64.0.13"))
+		wantSoon := "node key expires " + start.Add(6*day).UTC().Format(time.RFC3339) + ": soon.tailnet.ts.net"
+		if err == nil || !strings.Contains(err.Error(), wantSoon) {
+			t.Fatalf("presence expiring err = %v", err)
+		}
+		_, err = chk.Run(context.Background(), new(fakeEnv), keyTarget("100.64.0.15"))
+		if err == nil || !strings.Contains(err.Error(), "node key expired: flagged.tailnet.ts.net") {
+			t.Fatalf("presence expired err = %v", err)
+		}
+		if statusCalls != 0 {
+			t.Fatalf("status called %d times for peers in presence", statusCalls)
+		}
+		// "collector" matches clonePeer by HostName in presence, while Status.Self
+		// matches by short MagicDNS name and must win.
+		_, err = chk.Run(context.Background(), new(fakeEnv), keyTarget("collector"))
+		if err == nil || !strings.Contains(err.Error(), "collector.tailnet.ts.net") {
+			t.Fatalf("self err = %v, want collector.tailnet.ts.net", err)
+		}
+		if statusCalls != 1 {
+			t.Fatalf("status calls %d, want 1", statusCalls)
+		}
+	})
+
+	t.Run("status failure fails check", func(t *testing.T) {
+		t.Parallel()
+		resolver := newTSResolver(clk, nil, func(context.Context) (*ipnstate.Status, error) {
+			return nil, errors.New("tailscaled down")
+		})
+		chk := mustCheck(t, "key-expiry").(keyExpiryCheck)
+		chk.clock = clk
+		chk.resolver = resolver
+		_, err := chk.Run(context.Background(), new(fakeEnv), keyTarget("valid"))
+		if err == nil || !strings.Contains(err.Error(), "tailscaled down") {
+			t.Fatalf("err = %v, want tailscaled down", err)
+		}
+	})
+}
+
+func TestKeyExpirySeverityFor(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC)
+	expiring := &keyExpiryError{expiry: at, name: "web.tailnet.ts.net", expired: false}
+	for _, tt := range []struct {
+		name string
+		err  error
+		want Severity
+	}{
+		{"expiring", expiring, SeverityWarn},
+		{"wrapped expiring", fmt.Errorf("probe: %w", expiring), SeverityWarn},
+		{"expired", &keyExpiryError{expiry: at, name: "web.tailnet.ts.net", expired: true}, ""},
+		{"no peer", &keyNoPeerError{addr: "10.20.0.50"}, ""},
+		{"status error", errors.New("tailscaled down"), ""},
+		{"no error", nil, ""},
+	} {
+		chk, ok := mustCheck(t, "key-expiry:14d|warn").(keyExpiryCheck)
+		if !ok {
+			t.Fatal("not a keyExpiryCheck")
+		}
+		if got := chk.severityFor(tt.err); got != tt.want {
+			t.Errorf("%s: severity %q, want %q", tt.name, got, tt.want)
+		}
+	}
+	if got := mustCheck(t, "key-expiry:14d").(keyExpiryCheck).severityFor(expiring); got != "" {
+		t.Errorf("no severity set: %q", got)
+	}
+}

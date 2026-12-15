@@ -612,45 +612,66 @@ func resolveChecks(errs *[]error, loc string, rawChecks []string, t *Target, loc
 			)
 			continue
 		}
-		key := probeKey(c)
-		if first, dup := seenChk[key]; dup {
-			same := ""
-			if first != c.String() {
-				same = fmt.Sprintf(": it probes the same as %q", first)
-			}
-			*errs = append(
-				*errs,
-				fmt.Errorf("%s.checks[%d]: target %s: duplicate check %q%s", loc, j, targetLabel(*t), c.String(), same),
-			)
-		} else {
-			seenChk[key] = c.String()
+		validateCheckForTarget(errs, loc, j, rawChk, c, t, localOnly, seenChk)
+		t.Checks = append(t.Checks, c)
+	}
+	return ok
+}
+
+func validateCheckForTarget(
+	errs *[]error, loc string, j int, _ string, c check, t *Target, localOnly bool, seenChk map[string]string,
+) {
+	key := probeKey(c)
+	if first, dup := seenChk[key]; dup {
+		same := ""
+		if first != c.String() {
+			same = fmt.Sprintf(": it probes the same as %q", first)
 		}
-		if c.Kind() == checkTSPing && (t.Network == NetworkLocal || localOnly) {
-			msg := "tsping is not valid for network local"
-			if localOnly {
-				msg = "tsping is not valid in local-only mode"
-			}
-			*errs = append(
-				*errs,
-				fmt.Errorf("%s.checks[%d]: target %s: %s", loc, j, targetLabel(*t), msg),
-			)
+		*errs = append(
+			*errs,
+			fmt.Errorf("%s.checks[%d]: target %s: duplicate check %q%s", loc, j, targetLabel(*t), c.String(), same),
+		)
+	} else {
+		seenChk[key] = c.String()
+	}
+	if (c.Kind() == checkTSPing || c.Kind() == checkKeyExpiry) && (t.Network == NetworkLocal || localOnly) {
+		msg := fmt.Sprintf("%s is not valid for network local", c.Kind())
+		if localOnly {
+			msg = fmt.Sprintf("%s is not valid in local-only mode", c.Kind())
 		}
-		if h, isHTTP := c.(httpCheck); isHTTP && t.Addr != "" && !sameHost(t.Addr, h.host) {
+		*errs = append(
+			*errs,
+			fmt.Errorf("%s.checks[%d]: target %s: %s", loc, j, targetLabel(*t), msg),
+		)
+	}
+	if h, isHTTP := c.(httpCheck); isHTTP && t.Addr != "" && !sameHost(t.Addr, h.host) {
+		*errs = append(
+			*errs,
+			fmt.Errorf(
+				"%s.checks[%d]: target %s: http URL host %q does not match addr %q",
+				loc,
+				j,
+				targetLabel(*t),
+				h.host,
+				t.Addr,
+			),
+		)
+	}
+	if c.Kind() == checkKeyExpiry && t.Addr != "" {
+		if ip, err := netip.ParseAddr(strings.TrimSpace(t.Addr)); err == nil && !tsaddr.IsTailscaleIP(ip.Unmap()) {
 			*errs = append(
 				*errs,
 				fmt.Errorf(
-					"%s.checks[%d]: target %s: http URL host %q does not match addr %q",
+					"%s.checks[%d]: target %s: key-expiry requires a tailnet peer, "+
+						"not non-Tailscale IP %q; monitor the subnet router's Tailscale address instead",
 					loc,
 					j,
 					targetLabel(*t),
-					h.host,
 					t.Addr,
 				),
 			)
 		}
-		t.Checks = append(t.Checks, c)
 	}
-	return ok
 }
 
 func applyDur(errs *[]error, loc string, v yamlDuration, dst *time.Duration) {

@@ -782,6 +782,8 @@ func peerListFixture() []peerInfo {
 			AllowedIPs: nil,
 			Tags:       []string{"tag:router"},
 			Online:     opt.NewBool(true),
+			KeyExpiry:  time.Time{},
+			Expired:    false,
 		},
 		{
 			NodeID:     2,
@@ -794,6 +796,8 @@ func peerListFixture() []peerInfo {
 			AllowedIPs: nil,
 			Tags:       nil,
 			Online:     opt.NewBool(false),
+			KeyExpiry:  time.Time{},
+			Expired:    false,
 		},
 	}
 }
@@ -851,6 +855,8 @@ func TestMonitorPeerList(t *testing.T) {
 				AllowedIPs: nil,
 				Tags:       nil,
 				Online:     opt.Bool(""),
+				KeyExpiry:  time.Time{},
+				Expired:    false,
 			}}},
 			seeded: true,
 			peers: []peerView{{
@@ -876,6 +882,8 @@ func TestMonitorPeerList(t *testing.T) {
 				AllowedIPs: nil,
 				Tags:       nil,
 				Online:     opt.NewBool(true),
+				KeyExpiry:  time.Time{},
+				Expired:    false,
 			}}},
 			seeded: true,
 			peers: []peerView{{

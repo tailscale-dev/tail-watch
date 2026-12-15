@@ -75,6 +75,8 @@ func uiPeers() peerSource {
 		AllowedIPs: nil,
 		Tags:       []string{"tag:<b>x</b>"},
 		Online:     opt.Bool(""),
+		KeyExpiry:  time.Time{},
+		Expired:    false,
 	})
 	return &fakePeerSource{peers: peers, seeded: true}
 }

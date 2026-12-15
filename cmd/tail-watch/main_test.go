@@ -55,6 +55,7 @@ func TestBindChecksTLS(t *testing.T) {
 		Dynamic: false, Name: "nas", Addr: "nas", Checks: []check{
 			tlsCheck{port: 443, window: 0, windowRaw: "", severity: "", clock: nil, resolver: nil, roots: nil},
 			tspingCheck{resolver: nil},
+			keyExpiryCheck{window: 0, windowRaw: "", severity: "", clock: nil, resolver: nil},
 		},
 		Site: "", Severity: "", Parent: "", InsecureTLS: false,
 		Interval: 0, Timeout: 0, FailThreshold: 0, RecoverThreshold: 0,
@@ -68,6 +69,10 @@ func TestBindChecksTLS(t *testing.T) {
 	}
 	if target.Checks[1].(tspingCheck).resolver != resolver {
 		t.Fatal("tsping resolver was not set")
+	}
+	gotKey := target.Checks[2].(keyExpiryCheck)
+	if gotKey.clock != clk || gotKey.resolver != resolver {
+		t.Fatalf("key-expiry clock %v resolver %v", gotKey.clock != nil, gotKey.resolver != nil)
 	}
 
 	local := &app{

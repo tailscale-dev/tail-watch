@@ -94,6 +94,7 @@ Steps:
    | Tailscale ping | none |
    | TCP port | the port |
    | TLS certificate | the port, optional expiry window, and optional severity |
+   | Node key expiry | optional expiry window and optional severity |
    | HTTP request | scheme, optional port, path, and optional text the body must contain |
 
    An HTTP check always uses the Address as its host, so there is no host

@@ -28,6 +28,11 @@
   window, such as `tls:443` and `tls:443|7d`, are rejected as duplicates. The monitor
   UI's TLS row has window and severity fields. See
   [Warn before a certificate pages](docs/how-to/tls-expiry-tiers.md).
+- `key-expiry` (with optional `:<window>` and `|<severity>`) checks a tailnet
+  peer's node key expiry via LocalAPI (`presence` and `Status()`, including the
+  collector node itself), supporting the same tiered window escalation and
+  monitor UI controls as `tls:`. Peers with key expiry disabled pass, and
+  subnet routes never match. See [Checks](docs/reference/checks.md).
 
 ### Changed
 

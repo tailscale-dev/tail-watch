@@ -438,6 +438,12 @@ function checkToString(row, addr) {
       const tail = (window === "" ? "" : `|${window}`) + (row.severity === "" ? "" : `|${row.severity}`);
       return `tls:${row.port.trim()}${tail}`;
     }
+    case "key-expiry": {
+      // A severity needs a window before it, so it brings the default 7d.
+      const window = row.window.trim() === "" && row.severity !== "" ? "7d" : row.window.trim();
+      if (window === "") return "key-expiry";
+      return `key-expiry:${window}${row.severity === "" ? "" : `|${row.severity}`}`;
+    }
     case "http": {
       const port = row.port.trim();
       const path = row.path.trim().startsWith("/") ? row.path.trim() : `/${row.path.trim()}`;
@@ -458,6 +464,8 @@ function checkFromString(s, addr) {
   if (tcp) return { ...blankCheck("tcp"), port: tcp[1] };
   const tls = /^tls:(\d{1,5})(?:\|(\d+[dh])(?:\|(warn|page))?)?$/.exec(s);
   if (tls) return { ...blankCheck("tls"), port: tls[1], window: tls[2] ?? "", severity: tls[3] ?? "" };
+  const keyExpiry = /^key-expiry(?::(\d+[dh])(?:\|(warn|page))?)?$/.exec(s);
+  if (keyExpiry) return { ...blankCheck("key-expiry"), window: keyExpiry[1] ?? "", severity: keyExpiry[2] ?? "" };
   const http = /^http:(https?):\/\/(\[[^\]/?#|]+\]|[^/:?#|[\]]+)(?::(\d+))?(\/[^#|]*)?(?:\|([\s\S]*))?$/.exec(s);
   if (http && normalHost(http[2]) === normalHost(addr)) {
     return { ...blankCheck("http"), scheme: http[1], port: http[3] ?? "", path: http[4] ?? "", text: http[5] ?? "" };
@@ -645,6 +653,7 @@ const CHECK_TYPE_LABELS = [
   ["tsping", "Tailscale ping"],
   ["tcp", "TCP port"],
   ["tls", "TLS certificate"],
+  ["key-expiry", "Node key expiry"],
   ["http", "HTTP request"],
 ];
 
@@ -682,6 +691,19 @@ function checkRowEl(row, i) {
     box.append(
       checkInput(row, i, "check-port", "port", "port", { inputmode: "numeric", placeholder: "443" }),
       checkInput(row, i, "check-window", "expiry window", "window", { placeholder: "7d", title: "Fail when the certificate expires within this many days (d) or hours (h)" }),
+      severity,
+    );
+  } else if (row.type === "key-expiry") {
+    const severity = el("select", { class: "check-severity", "aria-label": `Check ${i + 1} severity` },
+      el("option", { value: "", text: "monitor severity" }),
+      el("option", { value: "warn", text: "warn" }),
+      el("option", { value: "page", text: "page" }));
+    severity.value = row.severity;
+    severity.addEventListener("change", () => {
+      row.severity = severity.value;
+    });
+    box.append(
+      checkInput(row, i, "check-window", "expiry window", "window", { placeholder: "7d", title: "Fail when the node key expires within this many days (d) or hours (h)" }),
       severity,
     );
   } else if (row.type === "http") {

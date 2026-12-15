@@ -145,6 +145,12 @@ func TestCheckParsing(t *testing.T) {
 		"tls:443|14d|warn",
 		"tls:443|3d|page",
 		"tls:443|3650d",
+		"key-expiry",
+		"key-expiry:14d",
+		"key-expiry:36h",
+		"key-expiry:14d|warn",
+		"key-expiry:3d|page",
+		"key-expiry:3650d",
 		"tsping",
 		"http:https://10.0.0.1/|DSM",
 		"http:http://host.example/health",
@@ -176,9 +182,23 @@ func TestCheckParsing(t *testing.T) {
 		{"tls:443|14d|info", "invalid TLS severity"},
 		{"tls:443|14d|", "invalid TLS severity"},
 		{"tls:443|14d|warn|x", "invalid TLS severity"},
+		{"key-expiry:", "invalid key-expiry window"},
+		{"key-expiry:0d", "invalid key-expiry window"},
+		{"key-expiry:14", "invalid key-expiry window"},
+		{"key-expiry:2w", "invalid key-expiry window"},
+		{"key-expiry:-1d", "invalid key-expiry window"},
+		{"key-expiry:+1d", "invalid key-expiry window"},
+		{"key-expiry:3651d", "invalid key-expiry window"},
+		{"key-expiry:14d|info", "invalid key-expiry severity"},
+		{"key-expiry:14d|", "invalid key-expiry severity"},
+		{"key-expiry:14d|warn|x", "invalid key-expiry severity"},
+		{"key-expiry|14d", "unknown check type"},
 		{"snmp", "unknown check type"},
 	}
-	for _, src := range []string{"tls:443", "tls:443|14d", "tls:443|36h|warn", "tls:443|7d|page"} {
+	for _, src := range []string{
+		"tls:443", "tls:443|14d", "tls:443|36h|warn", "tls:443|7d|page",
+		"key-expiry", "key-expiry:14d", "key-expiry:36h|warn", "key-expiry:7d|page",
+	} {
 		c, err := parseCheck(src)
 		if err != nil || c.String() != src {
 			t.Errorf("parse %q: String %v err %v", src, c, err)
@@ -189,6 +209,14 @@ func TestCheckParsing(t *testing.T) {
 	} {
 		c, _ := parseCheck(src)
 		if got := c.(tlsCheck).expiryWindow(); got != want {
+			t.Errorf("parse %q: window %s, want %s", src, got, want)
+		}
+	}
+	for src, want := range map[string]time.Duration{
+		"key-expiry": keyExpiryWindow, "key-expiry:14d": 14 * 24 * time.Hour, "key-expiry:36h|warn": 36 * time.Hour,
+	} {
+		c, _ := parseCheck(src)
+		if got := c.(keyExpiryCheck).expiryWindow(); got != want {
 			t.Errorf("parse %q: window %s, want %s", src, got, want)
 		}
 	}
@@ -238,6 +266,48 @@ targets:
 			name:  "tls same window two severities",
 			src:   "targets: [{name: nyc-nas, addr: 10.0.0.1, checks: ['tls:443|3d|warn', 'tls:443|3d|page']}]",
 			wants: []string{`duplicate check "tls:443|3d|page": it probes the same as "tls:443|3d|warn"`},
+		},
+		{
+			name: "key-expiry default window spelled out",
+			src:  "targets: [{name: nyc-nas, addr: 100.64.0.1, checks: ['key-expiry', 'key-expiry:7d']}]",
+			wants: []string{
+				`checks[1]: target nyc-nas: duplicate check "key-expiry:7d": it probes the same as "key-expiry"`,
+			},
+		},
+		{
+			name: "key-expiry window in hours",
+			src:  "targets: [{name: nyc-nas, addr: 100.64.0.1, checks: ['key-expiry:14d|warn', 'key-expiry:336h']}]",
+			wants: []string{
+				`checks[1]: target nyc-nas: duplicate check "key-expiry:336h": it probes the same as "key-expiry:14d|warn"`,
+			},
+		},
+		{
+			name: "key-expiry same window two severities",
+			src:  "targets: [{name: nyc-nas, addr: 100.64.0.1, checks: ['key-expiry:3d|warn', 'key-expiry:3d|page']}]",
+			wants: []string{
+				`duplicate check "key-expiry:3d|page": it probes the same as "key-expiry:3d|warn"`,
+			},
+		},
+		{
+			name:  "key-expiry on local network",
+			src:   "targets: [{name: nyc-nas, addr: 10.0.0.1, network: local, checks: ['key-expiry']}]",
+			wants: []string{"targets[0].checks[0]", "nyc-nas", "key-expiry is not valid for network local"},
+		},
+		{
+			name: "key-expiry on non-Tailscale IP",
+			src:  "targets: [{name: nyc-nas, addr: 10.20.0.50, checks: ['key-expiry']}]",
+			wants: []string{
+				"targets[0].checks[0]", "nyc-nas", "non-Tailscale IP", "10.20.0.50", "subnet router",
+			},
+		},
+		{
+			name: "key-expiry sole parent check rejected",
+			src: `
+targets:
+  - {name: router, addr: nyc-router, checks: ['key-expiry']}
+  - {name: nas, addr: 10.20.0.50, parent: router, checks: [icmp]}
+`,
+			wants: []string{"targets[1].parent", "router", "must have exactly one icmp or tsping check"},
 		},
 		{
 			name:  "missing addr",
@@ -340,9 +410,18 @@ targets:
 	if got := cfg.Targets[0].Checks[0].String(); got != "tls:443" {
 		t.Fatalf("check %q", got)
 	}
-	tiers := "targets: [{name: nas, addr: 10.0.0.1, checks: ['tls:443|14d|warn', 'tls:443|3d|page', 'tls:8443']}]"
+	tiers := "targets: [{name: nas, addr: 100.64.0.1, checks: ['tls:443|14d|warn', 'tls:443|3d|page', 'tls:8443', 'key-expiry:14d|warn', 'key-expiry:3d|page']}]"
 	if _, terr := parseConfig([]byte(tiers)); terr != nil {
 		t.Fatalf("distinct tiers and ports: %v", terr)
+	}
+	for _, src := range []string{
+		"targets: [{name: v4, addr: 100.64.0.1, checks: [key-expiry]}]",
+		"targets: [{name: v6, addr: 'fd7a:115c:a1e0::1', checks: [key-expiry]}]",
+		"targets: [{name: dns, addr: nyc-router, checks: [key-expiry]}]",
+	} {
+		if _, aerr := parseConfig([]byte(src)); aerr != nil {
+			t.Errorf("valid key-expiry target %q failed: %v", src, aerr)
+		}
 	}
 }
 
@@ -449,6 +528,15 @@ targets:
   - {name: nas, addr: 100.64.0.1, checks: [tsping]}
 `,
 				wants: []string{"targets[0].checks[0]", "nas", "tsping is not valid in local-only mode"},
+			},
+			{
+				name: "key-expiry check",
+				src: `
+collector: {local_only: true}
+targets:
+  - {name: nas, addr: 100.64.0.1, checks: [key-expiry]}
+`,
+				wants: []string{"targets[0].checks[0]", "nas", "key-expiry is not valid in local-only mode"},
 			},
 			{
 				name: "ui on",

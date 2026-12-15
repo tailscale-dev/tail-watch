@@ -297,3 +297,86 @@ func settledQuiet(t *testing.T, tr *trap, have int) {
 		t.Fatalf("got %d transitions, want %d", len(tr.got), have)
 	}
 }
+
+func TestKeyExpiryEscalation(t *testing.T) {
+	t.Parallel()
+	exp := time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC)
+	warnKey := "key-expiry:14d|warn"
+	pageKey := "key-expiry:3d|page"
+
+	t.Run("warn tier escalates to page tier", func(t *testing.T) {
+		t.Parallel()
+		target := alertTarget("router", warnKey, pageKey)
+		al, _, tr := testAlerter(t, []*Target{target}, nil)
+		pass(al, target)
+		expiring := &keyExpiryError{expiry: exp, name: "router.tailnet.ts.net", expired: false}
+		for range 3 {
+			cl := failClass(target, warnKey, layerControl, time.Time{})
+			cl.Err = expiring
+			al.ObserveClassified(cl)
+		}
+		got := tr.wait(t, 1)
+		if got[0].To != StateDown || got[0].Check != warnKey || downSeverity(got[0], nil) != SeverityWarn {
+			t.Fatalf("trip %+v", got[0])
+		}
+		for range 3 {
+			cl := failClass(target, pageKey, layerControl, time.Time{})
+			cl.Err = expiring
+			al.ObserveClassified(cl)
+		}
+		got = tr.wait(t, 2)
+		if got[1].From != StateDown || got[1].To != StateDown || got[1].Check != pageKey ||
+			downSeverity(got[1], nil) != SeverityPage {
+			t.Fatalf("escalation %+v", got[1])
+		}
+	})
+
+	t.Run("already expired pages once with no escalation", func(t *testing.T) {
+		t.Parallel()
+		target := alertTarget("router", warnKey, pageKey)
+		al, _, tr := testAlerter(t, []*Target{target}, nil)
+		pass(al, target)
+		expired := &keyExpiryError{expiry: exp, name: "router.tailnet.ts.net", expired: true}
+		for _, chk := range []string{warnKey, pageKey} {
+			for range 3 {
+				cl := failClass(target, chk, layerControl, time.Time{})
+				cl.Err = expired
+				al.ObserveClassified(cl)
+			}
+		}
+		got := tr.wait(t, 1)
+		if got[0].To != StateDown || got[0].Check != warnKey || downSeverity(got[0], nil) != SeverityPage {
+			t.Fatalf("trip %+v severity %s", got[0], downSeverity(got[0], nil))
+		}
+		settledQuiet(t, tr, 1)
+	})
+}
+
+func TestKeyExpirySingleTierCrossesExpiry(t *testing.T) {
+	t.Parallel()
+	exp := time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC)
+	warnKey := "key-expiry:14d|warn"
+	target := alertTarget("router", warnKey)
+	al, _, tr := testAlerter(t, []*Target{target}, nil)
+	pass(al, target)
+	expiring := &keyExpiryError{expiry: exp, name: "router.tailnet.ts.net", expired: false}
+	expired := &keyExpiryError{expiry: exp, name: "router.tailnet.ts.net", expired: true}
+	for range 3 {
+		cl := failClass(target, warnKey, layerControl, time.Time{})
+		cl.Err = expiring
+		al.ObserveClassified(cl)
+	}
+	got := tr.wait(t, 1)
+	if got[0].To != StateDown || got[0].Check != warnKey || downSeverity(got[0], nil) != SeverityWarn {
+		t.Fatalf("trip %+v", got[0])
+	}
+	cl := failClass(target, warnKey, layerControl, time.Time{})
+	cl.Err = expired
+	al.ObserveClassified(cl)
+	got = tr.wait(t, 2)
+	if got[1].From != StateDown || got[1].To != StateDown || got[1].Check != warnKey ||
+		downSeverity(got[1], nil) != SeverityPage {
+		t.Fatalf("escalation %+v", got[1])
+	}
+	settledQuiet(t, tr, 2)
+}

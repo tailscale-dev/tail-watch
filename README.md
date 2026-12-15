@@ -16,9 +16,10 @@ suppressed NAS shown as "behind nyc-router"](docs/images/monitor-ui-list.png)
 
 ## What you get
 
-- **Five checks.** `icmp`, `tcp`, `http` (with an optional body match), `tsping` and
-  `tls` (certificate expiry, with its own warning window and severity), run on each
-  target's interval and timeout.
+- **Six checks.** `icmp`, `tcp`, `http` (with an optional body match), `tsping`,
+  `tls` (certificate expiry) and `key-expiry` (a peer's Tailscale node key expiry),
+  the last two with their own warning window and severity, run on each target's
+  interval and timeout.
 - **A named failure layer.** Every failed check is labeled `unrouted`, `control`,
   `tunnel`, `lan` or `service`, so the alert starts the diagnosis.
 - **Router-aware alerts.** tail-watch learns which subnet router a LAN target depends
