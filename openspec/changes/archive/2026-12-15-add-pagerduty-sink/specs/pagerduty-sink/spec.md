@@ -11,16 +11,10 @@ severity mapping, and the same delivery policy as the other sinks.
 ### Requirement: PagerDuty sink configuration
 
 A sink with `type: pagerduty` SHALL require exactly one of `routing_key_env`,
-`routing_key_file` or `routing_key_setec` naming the Events API v2
-integration key, and SHALL accept `region` (`us` or `eu`, default `us`),
-`status_url`, `events`, and the shared routing and queue keys. It SHALL NOT
-accept `url_env`, `url_file`, `url_setec`, `secret_env`, `secret_file`,
-`secret_setec`, `headers_env`, `headers_setec`, `batch`, `max_batch`,
-`group_wait` or `mention_on_page`, and the other sink types SHALL NOT accept
-`routing_key_env`, `routing_key_file`, `routing_key_setec` or `region`.
-`events`, when set, SHALL list only
-`target.down` and `target.recovered`; when unset it SHALL default to those
-two.
+`routing_key_file` or `routing_key_setec` naming the Events API v2 integration key,
+and SHALL accept `region` (`us` or `eu`, default `us`), `status_url`, `events`, and
+the shared routing and queue keys. `events`, when set, SHALL list only `target.down`
+and `target.recovered`; when unset it SHALL default to those two.
 
 #### Scenario: Both key sources
 
@@ -51,16 +45,6 @@ two.
   `routing_key_setec`
 - **THEN** config loading fails naming `routing_key_setec` and the sink
 
-#### Scenario: Routing key on another sink
-
-- **WHEN** a webhook sink sets `routing_key_setec`
-- **THEN** config loading fails with an error naming the sink and key
-
-#### Scenario: Webhook URL on PagerDuty
-
-- **WHEN** a PagerDuty sink sets `url_env`
-- **THEN** config loading fails with an error naming the sink and key
-
 #### Scenario: Flapping on PagerDuty
 
 - **WHEN** a PagerDuty sink sets `events: [target.down, target.flapping]`
@@ -78,6 +62,23 @@ two.
   `collector.started` events are emitted
 - **THEN** the sink receives neither
 
+### Requirement: Keys that belong to one sink type
+
+A PagerDuty sink SHALL NOT accept `url_env`, `url_file`, `url_setec`, `secret_env`,
+`secret_file`, `secret_setec`, `headers_env`, `headers_setec`, `batch`, `max_batch`,
+`group_wait` or `mention_on_page`, and the other sink types SHALL NOT accept
+`routing_key_env`, `routing_key_file`, `routing_key_setec` or `region`.
+
+#### Scenario: Routing key on another sink
+
+- **WHEN** a webhook sink sets `routing_key_setec`
+- **THEN** config loading fails with an error naming the sink and key
+
+#### Scenario: Webhook URL on PagerDuty
+
+- **WHEN** a PagerDuty sink sets `url_env`
+- **THEN** config loading fails with an error naming the sink and key
+
 ### Requirement: PagerDuty request format
 
 Each delivery SHALL be an HTTP `POST` of one JSON object to
@@ -86,8 +87,7 @@ for `region: eu`) with `Content-Type: application/json` and
 `User-Agent: tail-watch/<version>`. The body SHALL carry `routing_key`,
 `event_action`, `dedup_key`, and, for a `trigger`, a `payload` with `summary`,
 `source`, `severity`, `timestamp`, `component`, `group`, `class` and
-`custom_details`. The request SHALL NOT carry `Tail-Watch-Signature`. It SHALL
-NOT follow redirects. Each request SHALL time out after 10s.
+`custom_details`.
 
 #### Scenario: Down becomes a trigger
 
@@ -101,40 +101,28 @@ NOT follow redirects. Each request SHALL time out after 10s.
 - **THEN** the body has `event_action` `resolve` and `dedup_key`
   `nyc-nas/tcp:445`
 
-#### Scenario: No signature
-
-- **WHEN** a PagerDuty sink delivers an event
-- **THEN** the request has no `Tail-Watch-Signature` header
-
 #### Scenario: EU region
 
 - **WHEN** a PagerDuty sink sets `region: eu`
 - **THEN** requests go to `events.eu.pagerduty.com`
 
+### Requirement: PagerDuty request limits
+
+A PagerDuty request SHALL NOT carry `Tail-Watch-Signature` and SHALL NOT follow
+redirects. Each request SHALL time out after 10s.
+
+#### Scenario: No signature
+
+- **WHEN** a PagerDuty sink delivers an event
+- **THEN** the request has no `Tail-Watch-Signature` header
+
 ### Requirement: Dedup key
 
 The `dedup_key` of every request for a target and check SHALL be
-`<target name>/<check>`. When that string is longer than 255 bytes, the check
-part SHALL be replaced by the first 16 hex characters of the SHA-256 of the
-check. When the result is still longer than 255 bytes, the whole `dedup_key`
-SHALL be the 64 hex characters of the SHA-256 of `<target name>/<check>`. The
-key thus stays stable and under the PagerDuty limit. A `trigger` and
-the `resolve` for the same incident SHALL carry the same `dedup_key`,
-including a `resolve` with `reason: removed` or `reason: escalated`.
-
-#### Scenario: Long check
-
-- **WHEN** the check string makes `<target>/<check>` longer than 255 bytes,
-  and `<target>/` plus 16 hex characters fits in 255 bytes
-- **THEN** the `dedup_key` is `<target>/` followed by 16 hex characters, and
-  the recovery for the same check carries the same value
-
-#### Scenario: Long target name
-
-- **WHEN** the target name alone makes `<target>/` plus 16 hex characters
-  longer than 255 bytes
-- **THEN** the `dedup_key` is the 64 hex characters of the SHA-256 of
-  `<target>/<check>`, and the recovery carries the same value
+`<target name>/<check>`, shortened as "Long dedup keys" describes when that string is
+longer than 255 bytes. A `trigger` and the `resolve` for the same incident SHALL carry
+the same `dedup_key`, including a `resolve` with `reason: removed` or
+`reason: escalated`.
 
 #### Scenario: Target removed
 
@@ -156,19 +144,35 @@ including a `resolve` with `reason: removed` or `reason: escalated`.
 - **THEN** the sink sends the `resolve` before the `trigger`, both with that
   check's `dedup_key`, so PagerDuty opens a new alert at `critical`
 
+### Requirement: Long dedup keys
+
+When `<target name>/<check>` is longer than 255 bytes, the check part of the
+`dedup_key` SHALL be replaced by the first 16 hex characters of the SHA-256 of the
+check. When the result is still longer than 255 bytes, the whole `dedup_key` SHALL be
+the 64 hex characters of the SHA-256 of `<target name>/<check>`. The key thus stays
+stable and under the PagerDuty limit.
+
+#### Scenario: Long check
+
+- **WHEN** the check string makes `<target>/<check>` longer than 255 bytes,
+  and `<target>/` plus 16 hex characters fits in 255 bytes
+- **THEN** the `dedup_key` is `<target>/` followed by 16 hex characters, and
+  the recovery for the same check carries the same value
+
+#### Scenario: Long target name
+
+- **WHEN** the target name alone makes `<target>/` plus 16 hex characters
+  longer than 255 bytes
+- **THEN** the `dedup_key` is the 64 hex characters of the SHA-256 of
+  `<target>/<check>`, and the recovery carries the same value
+
 ### Requirement: Severity and details
 
-A `trigger` SHALL set `payload.severity` to `critical` for an event of
-severity `page`, `warning` for `warn`, and `info` for `info`. It SHALL set
-`payload.source` to the target name, `payload.component` to the check,
-`payload.group` to the target's site when it has one, `payload.class` to the
-payload `layer`, and `payload.timestamp` to the event time. `custom_details`
-SHALL include the address, parent, path kind, latency, error, down-since time,
-failure count, dependents, event id and collector name when the event has
-them. When `status_url` is set, `links` SHALL contain one entry whose `href` is
-`<status_url>/#<target>`, with trailing slashes trimmed from `status_url`. An
-error longer than 300 bytes SHALL be cut to at most 300 bytes, on a UTF-8
-character boundary, and followed by `…`.
+A `trigger` SHALL set `payload.severity` to `critical` for an event of severity
+`page`, `warning` for `warn`, and `info` for `info`. It SHALL set `payload.source` to
+the target name, `payload.component` to the check, `payload.group` to the target's
+site when it has one, `payload.class` to the payload `layer`, and `payload.timestamp`
+to the event time.
 
 #### Scenario: Page severity
 
@@ -180,22 +184,35 @@ character boundary, and followed by `…`.
 - **WHEN** a `target.down` with severity `warn` is delivered
 - **THEN** `payload.severity` is `warning`
 
+### Requirement: PagerDuty custom details
+
+A `trigger`'s `custom_details` SHALL include the address, parent, path kind,
+latency, error, down-since time, failure count, dependents, event id and collector
+name when the event has them. An error longer than 300 bytes SHALL be cut to at most
+300 bytes, on a UTF-8 character boundary, and followed by `…`.
+
 #### Scenario: Router with dependents
 
 - **WHEN** `nyc-router` goes DOWN with 14 dependents
 - **THEN** `custom_details` lists the 14 dependent names
-
-#### Scenario: Status link
-
-- **WHEN** `status_url` is `https://monitor-nyc.example.ts.net:9109/`
-- **THEN** `links` has one entry with `href`
-  `https://monitor-nyc.example.ts.net:9109/#nyc-nas`
 
 #### Scenario: Long error
 
 - **WHEN** the error is longer than 300 bytes
 - **THEN** `custom_details.error` is at most the first 300 bytes, ending on a
   character boundary, followed by `…`
+
+### Requirement: PagerDuty status link
+
+When `status_url` is set, a `trigger`'s `links` SHALL contain one entry whose
+`href` is `<status_url>/#<target>`, with trailing slashes trimmed from
+`status_url`.
+
+#### Scenario: Status link
+
+- **WHEN** `status_url` is `https://monitor-nyc.example.ts.net:9109/`
+- **THEN** `links` has one entry with `href`
+  `https://monitor-nyc.example.ts.net:9109/#nyc-nas`
 
 ### Requirement: Routing key stays out of queues
 
