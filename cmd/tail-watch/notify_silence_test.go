@@ -141,6 +141,22 @@ func TestSilencedFlappingIsWithheld(t *testing.T) {
 	if e.sink.callCount() != 0 || len(e.h.n.openIncidents()) != 0 {
 		t.Fatalf("flap was sent: calls %d incidents %d", e.sink.callCount(), len(e.h.n.openIncidents()))
 	}
+	if _, err := e.store.remove(tr.Target.Name); err != nil {
+		t.Fatal(err)
+	}
+	setCleanSnapshot(t, e.h.alert, namedSnap(tr.Target.Name, tr.Sequence, StateDown, tr.At, tr.Since))
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 2)
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 1 || got[0].Type != EventDown {
+		t.Fatalf("flap release %+v", got)
+	}
+	if len(e.h.n.openIncidents()) != 1 {
+		t.Fatalf("incidents %d", len(e.h.n.openIncidents()))
+	}
+	if n := strings.Count(e.logs.String(), "silence ended"); n != 1 {
+		t.Fatalf("silence ended logged %d times:\n%s", n, e.logs.String())
+	}
 }
 
 func TestSilencedEscalationKeepsWarnIncident(t *testing.T) {
