@@ -337,9 +337,9 @@ func validStoredSilence(s silence, now time.Time) string {
 
 // loadSilences reads silences.json from dir. A missing file is an empty store.
 // A file that cannot be decoded is logged at error, naming the file, and
-// yields an empty store so startup can continue. An entry that has expired,
-// names no target in names, or fails validation is skipped with a warning
-// and left in the file until the next write.
+// yields an empty store so startup can continue. An entry that cannot be
+// decoded, has expired, names no target in names, or fails validation is
+// skipped with a warning and left in the file until the next write.
 func loadSilences(dir string, names map[string]bool, clock tstime.Clock, log *slog.Logger) *silenceStore {
 	s := newSilenceStore(dir, clock, log)
 	s.readFile(names, s.now())
@@ -356,13 +356,26 @@ func (s *silenceStore) readFile(names map[string]bool, now time.Time) {
 		s.log.Error("cannot read "+silencesFileName, "file", path, "err", err)
 		return
 	}
-	var entries []silence
-	if decErr := json.Unmarshal(b, &entries); decErr != nil {
+	var raws []json.RawMessage
+	if decErr := json.Unmarshal(b, &raws); decErr != nil {
 		s.log.Error("cannot read "+silencesFileName, "file", path, "err", decErr)
 		return
 	}
 	kept := map[string]silence{}
-	for _, e := range entries {
+	for _, raw := range raws {
+		var e silence
+		if decErr := json.Unmarshal(raw, &e); decErr != nil {
+			target := ""
+			var named struct {
+				Target string `json:"target"`
+			}
+			if json.Unmarshal(raw, &named) == nil {
+				target = named.Target
+			}
+			s.log.Warn("skipping silence in "+silencesFileName,
+				"target", target, "reason", "cannot decode: "+decErr.Error())
+			continue
+		}
 		switch {
 		case !now.Before(e.EndsAt):
 			s.log.Warn("skipping silence in "+silencesFileName, "target", e.Target, "reason", "expired")

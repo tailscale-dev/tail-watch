@@ -389,6 +389,11 @@ func TestLoadSilences(t *testing.T) {
 		assertLoadUndecodable(t, names, now)
 	})
 
+	t.Run("one undecodable entry", func(t *testing.T) {
+		t.Parallel()
+		assertUndecodableEntrySkipped(t, names, now, valid)
+	})
+
 	t.Run("valid file unchanged", func(t *testing.T) {
 		t.Parallel()
 		assertLoadValid(t, names, now, valid)
@@ -483,6 +488,45 @@ func assertFarSilenceSkipped(t *testing.T, names map[string]bool, now time.Time,
 	const why = "ends_at is more than 24 hours from now"
 	if !strings.Contains(out, `"level":"WARN"`) || !strings.Contains(out, "skipping silence in "+silencesFileName) ||
 		!strings.Contains(out, far.Target) || !strings.Contains(out, why) {
+		t.Fatalf("log %s", out)
+	}
+	after, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !bytes.Equal(raw, after) {
+		t.Fatal("file was rewritten while loading")
+	}
+}
+
+func assertUndecodableEntrySkipped(t *testing.T, names map[string]bool, now time.Time, valid silence) {
+	t.Helper()
+	dir := t.TempDir()
+	good, err := json.Marshal(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const badTarget = "nas"
+	bad := `{"target":"` + badTarget +
+		`","reason":"disk replace","created_by":"ada",` +
+		`"created_at":"2026-04-02T10:00:00Z","ends_at":"tomorrow"}`
+	raw := []byte("[" + string(good) + "," + bad + "]")
+	path := silenceAt(t, dir)
+	if writeErr := os.WriteFile(path, raw, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	var logs bytes.Buffer
+	store := loadSilences(dir, names, testClock(now), slog.New(slog.NewJSONHandler(&logs, nil)))
+	got, ok := store.active(valid.Target, now)
+	if !ok || got.Reason != valid.Reason || !got.EndsAt.Equal(valid.EndsAt) {
+		t.Fatalf("valid entry %+v ok=%v", got, ok)
+	}
+	if _, active := store.active(badTarget, now); active {
+		t.Fatal("undecodable entry was applied")
+	}
+	out := logs.String()
+	if !strings.Contains(out, `"level":"WARN"`) || !strings.Contains(out, "skipping silence in "+silencesFileName) ||
+		!strings.Contains(out, badTarget) || !strings.Contains(out, "cannot decode") {
 		t.Fatalf("log %s", out)
 	}
 	after, readErr := os.ReadFile(path)
