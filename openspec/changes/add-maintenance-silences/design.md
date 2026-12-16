@@ -130,7 +130,12 @@ mutex, in `releaseSilencedLocked`:
   down withheld before the flap shows as `DOWN`; paging it would open a page
   incident the target never earned outside the silence. The settle outcome
   is left to the normal path: settling `DOWN` repaints a dirty snapshot that
-  `reconcile` opens as a down, settling `UP` sends nothing;
+  `reconcile` opens as a down, settling `UP` sends nothing. This release
+  acknowledges the snapshot, so `reconcile` does not re-apply a dirty copy
+  with `Flapping` cleared as a down, but does not advance the reconciled
+  sequence, so a recovery still in the intake closes its incident. If the
+  flap transition itself is still queued, a second `target.flapping` goes
+  out; a duplicate warn is preferred to a lost recovery;
 - skips a target with no snapshot, a removed snapshot, or a state other than
   `DOWN` (an `UP` target recovered during the silence and gets nothing; a
   `SUPPRESSED` target is covered by its parent's page);
@@ -160,6 +165,11 @@ stays the original down time, so the receiver sees how long the outage has
 lasted. A release logs `silence ended` at info with the target and whether a
 page was sent; a target that had nothing withheld is not released and logs
 nothing.
+
+Once a down, an escalation or a flap for a withheld target is sent
+normally, after its silence ended and before the next tick, the target
+leaves the withheld set: the normal path has taken over, and releasing it
+too would send a flap twice.
 
 At startup the withheld set is empty, so nothing is released on the first
 tick: an outage under a silence that ended while the collector was stopped is

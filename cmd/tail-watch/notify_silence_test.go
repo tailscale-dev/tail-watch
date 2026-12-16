@@ -680,6 +680,111 @@ func TestSilenceEndDirtyFlapSendsOneFlapping(t *testing.T) {
 	}
 }
 
+func TestSilenceFlapAfterExpiryIsNotReleasedTwice(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	start := e.h.clock.Now()
+	e.silenceUntil(t, start.Add(2*time.Hour))
+	down := downTransition(1, start)
+	e.h.n.ObserveTransition(down)
+	waitSilenced(t, e.h, EventDown)
+	endSilence(t, e)
+	flap := downTransition(2, start)
+	flap.Flapping = true
+	flap.To = StateDown
+	e.h.n.ObserveTransition(flap)
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	setCleanSnapshot(t, e.h.alert, midFlapSnapshot(flap, 2))
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 8)
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+	eventually(t, func() bool { return e.sink.callCount() >= 1 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 1 || got[0].Type != EventFlapping {
+		t.Fatalf("events %+v", got)
+	}
+	if len(e.h.n.openIncidents()) != 0 {
+		t.Fatalf("incidents %d", len(e.h.n.openIncidents()))
+	}
+}
+
+func TestSilenceFlapReleaseKeepsQueuedRecovery(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.h.n.ObserveTransition(tieredTransition(t, 1, StateUp, warnTier, now))
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	warn := deliveredEvents(t, e.sink)[0]
+	e.silenceUntil(t, now.Add(time.Hour))
+	e.h.n.ObserveTransition(tieredTransition(t, 2, StateDown, pageTier, now))
+	waitSilenced(t, e.h, EventDown)
+	if _, err := e.store.remove(warn.Target.Name); err != nil {
+		t.Fatal(err)
+	}
+	flap := tieredTransition(t, 4, StateUp, pageTier, now)
+	flap.Flapping = true
+	snap := midFlapSnapshot(flap, 4)
+	snap.State = StateUp
+	setCleanSnapshot(t, e.h.alert, snap)
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+	e.h.n.ObserveTransition(upTransition(3, now))
+	e.h.n.ObserveTransition(flap)
+	barrier := upTransition(5, e.h.clock.Now())
+	barrier.Target.Name = "barrier"
+	e.h.n.ObserveTransition(barrier)
+	waitAck(t, e.h.alert, "barrier", 5)
+	if open := e.h.n.openIncidents(); len(open) != 0 {
+		t.Fatalf("open %+v", open)
+	}
+	eventually(t, func() bool { return e.sink.callCount() >= 3 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) < 3 || len(got) > 4 {
+		t.Fatalf("events %+v", got)
+	}
+	if got[0].Type != EventDown || got[0].ID != warn.ID || got[0].Severity != SeverityWarn {
+		t.Fatalf("warn down %+v", got[0])
+	}
+	if got[1].Type != EventFlapping || got[1].Reason == reasonEscalated {
+		t.Fatalf("flap %+v", got[1])
+	}
+	if got[2].Type != EventRecovered || got[2].DownEventID != warn.ID || got[2].Reason != "" {
+		t.Fatalf("recovery %+v", got[2])
+	}
+	if len(got) == 4 && (got[3].Type != EventFlapping || got[3].Reason == reasonEscalated) {
+		t.Fatalf("flap %+v", got[3])
+	}
+}
+
+func TestSilenceFlapReleaseKeepsOpenIncident(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.h.n.ObserveTransition(tieredTransition(t, 1, StateUp, warnTier, now))
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	warn := deliveredEvents(t, e.sink)[0]
+	e.silenceUntil(t, now.Add(time.Hour))
+	e.h.n.ObserveTransition(tieredTransition(t, 2, StateDown, pageTier, now))
+	waitSilenced(t, e.h, EventDown)
+	flap := tieredTransition(t, 3, StateDown, pageTier, now)
+	flap.To = StateUp
+	flap.Flapping = true
+	e.h.n.ObserveTransition(flap)
+	waitSilenced(t, e.h, EventFlapping)
+	if _, err := e.store.remove(warn.Target.Name); err != nil {
+		t.Fatal(err)
+	}
+	setCleanSnapshot(t, e.h.alert, midFlapSnapshot(flap, 3))
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+	eventually(t, func() bool { return e.sink.callCount() >= 2 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 2 || got[0].ID != warn.ID || got[0].Type != EventDown || got[1].Type != EventFlapping {
+		t.Fatalf("events %+v", got)
+	}
+	open := e.h.n.openIncidents()
+	if len(open) != 1 || open[0].ID != warn.ID || open[0].Down.Severity != SeverityWarn {
+		t.Fatalf("open %+v", open)
+	}
+}
+
 type restoreProbe struct {
 	n int
 }

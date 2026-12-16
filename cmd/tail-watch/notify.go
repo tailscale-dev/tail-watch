@@ -247,7 +247,9 @@ func transitionOfSnapshot(s alertSnapshot) Transition {
 
 // applyLocked maps one transition (or reconciled snapshot) onto the incident
 // book and reports whether anything changed. Sequences at or below the
-// target's reconciled sequence are stale and ignored.
+// target's reconciled sequence are stale and ignored. A down, escalation or
+// flap sent normally, rather than withheld, drops the target from withheld
+// so a later silence release does not send that event again.
 func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 	name := tr.Target.Name
 	if tr.Sequence != 0 && tr.Sequence <= n.reconciled[name] {
@@ -268,24 +270,28 @@ func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 	if n.withholdLocked(tr, inc, kind) {
 		return false
 	}
+	sent := false
 	switch kind {
 	case mapDown:
-		return n.openDownLocked(tr)
+		sent = n.openDownLocked(tr)
 	case mapRecovered:
 		return n.closeLocked(inc, tr.At, tr.Dependents, "")
 	case mapEscalate:
-		return n.escalateLocked(inc, tr)
+		sent = n.escalateLocked(inc, tr)
 	case mapFlapping:
 		id, ok := n.newIDLocked(prefixEvent)
 		if !ok {
 			return false
 		}
 		n.enqueueOn(newFlappingEvent(id, n.cfg.Collector, tr), tr.Target.Route)
-		return true
+		sent = true
 	case mapNone:
 		return false
 	}
-	return false
+	if sent {
+		delete(n.withheld, name)
+	}
+	return sent
 }
 
 // withholdLocked drops a silenced down or flap, and a silenced escalation
@@ -387,14 +393,19 @@ func (n *notifier) snapshotsByName() map[string]alertSnapshot {
 // A snapshot that is still flapping queues one target.flapping, whether or
 // not an incident is open, and does not open or escalate. A non-flapping DOWN
 // snapshot opens a down when no incident is open and otherwise escalates.
-// The snapshot's sequence is recorded and acknowledged only when a
-// notification was queued, so reconcile does not apply that snapshot again
-// on this tick and older queued transitions cannot close a released incident
-// or page twice. A release that queues nothing leaves the sequence alone, as
-// does a missing, removed or non-DOWN snapshot that is not flapping, so a
-// queued transition still applies. The event time is now, so a long silence
-// does not expire or mark the notification late. paged is true when any
-// notification was queued, including target.flapping.
+// A released down or escalation records and acknowledges the snapshot
+// sequence, so reconcile does not apply that snapshot again on this tick and
+// an older queued transition cannot close the released incident or page
+// twice. A flapping release only acknowledges the sequence. That clears the
+// alerter's dirty mark, so reconcile does not re-apply the same snapshot
+// with Flapping cleared and open a down, and it leaves n.reconciled unchanged
+// so a recovery still waiting in the intake applies. A second target.flapping
+// is accepted when that flap transition is still queued. A release that
+// queues nothing leaves the sequence alone, as does a missing, removed or
+// non-DOWN snapshot that is not flapping, so a queued transition still
+// applies. The event time is now, so a long silence does not expire or mark
+// the notification late. paged is true when any notification was queued,
+// including target.flapping.
 func (n *notifier) releaseSilencedLocked(name string, s alertSnapshot, now time.Time) bool {
 	page := false
 	if s.Name == name && !s.Removed && s.Flapping {
@@ -417,7 +428,9 @@ func (n *notifier) releaseSilencedLocked(name string, s alertSnapshot, now time.
 		}
 	}
 	if page {
-		n.reconciled[name] = max(n.reconciled[name], s.Sequence)
+		if !s.Flapping {
+			n.reconciled[name] = max(n.reconciled[name], s.Sequence)
+		}
 		if n.cfg.Alerts != nil {
 			defer n.cfg.Alerts.Acknowledge(name, s.Sequence)
 		}
