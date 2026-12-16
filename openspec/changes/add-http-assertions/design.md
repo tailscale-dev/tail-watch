@@ -122,6 +122,8 @@ Rules:
   sink `*_env`, `*_file` and `*_setec` keys.
 - Rejected as framing or hop-by-hop: `Content-Length`, `Transfer-Encoding`,
   `Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Upgrade`, `Expect`.
+- `Accept-Encoding` is rejected too: once a request sets it, Go's Transport stops
+  decompressing gzip, and a body-text check would compare against compressed bytes.
 - `Host` is allowed and sets `req.Host` (Go ignores `Header["Host"]`). It changes only
   the Host header: the connection still goes to the URL host, which must still be the
   target's `addr`, and TLS still verifies the URL host. That serves a virtual host on a
@@ -131,7 +133,8 @@ Rules:
 - A server can echo a request header into its body. Before a body excerpt goes into a
   `body missing` error, every configured header value in it is replaced with
   `[header]`, on the whole body before truncation, so no value or prefix of one
-  reaches the error.
+  reaches the error. The longest value is replaced first: when one value contains
+  another, replacing the shorter first would break the longer one's match and leak it.
 - A target with `http_headers` and no `http:` check fails to load, so a setting is
   never silently ignored.
 - Error messages name the target and the header name, never the value.

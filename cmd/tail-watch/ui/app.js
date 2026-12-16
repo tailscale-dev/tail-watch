@@ -765,7 +765,7 @@ function checkRowEl(row, i) {
       scheme,
       checkInput(row, i, "check-port", "port", "port", { inputmode: "numeric", placeholder: "port" }),
       checkInput(row, i, "check-path", "path", "path", { placeholder: "/" }),
-      checkInput(row, i, "check-status", "expected status", "status", { placeholder: "200-399" }),
+      checkInput(row, i, "check-status", "expected status", "status", { placeholder: "2xx,302", title: "Leave empty to accept any status from 200 through 399" }),
       method,
       checkInput(row, i, "check-text", "must contain", "text", { placeholder: "must contain (optional)" }),
     );

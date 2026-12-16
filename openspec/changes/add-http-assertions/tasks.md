@@ -30,6 +30,9 @@
 - [x] 4.6 Require a valid host for a `Host` header (`httpguts.ValidHostHeader`) in `checks_http.go`; Host case in `TestHTTPHeaderRejections`
 - [x] 4.7 Test a header value that straddles the 300-byte excerpt boundary in `checks_http_test.go`
 - [x] 4.8 `docs/reference/checks.md`: the credential denylist is a guard, not a guarantee; viewers see redacted values
+- [x] 4.9 Redact the longest header value first in `bodyExcerpt`, so a value nested in another cannot break its match; nested-values test
+- [x] 4.10 Reject `Accept-Encoding` (it turns off Go's gzip decompression); row in `TestHTTPHeaderRejections`; `docs/reference/checks.md`
+- [x] 4.11 Test the case-insensitive legacy prefix (`HTTP://`, `HtTpS://`) in `checks_http_test.go`
 
 ## 5. Monitor API
 
@@ -46,6 +49,7 @@
 - [x] 6.4 `ui_checks_test.go` (or a new pure-block test): header text parse and format, malformed line
 - [x] 6.5 Playwright in `ui_browser_test.go`: build a row with status and HEAD and see the sent string; edit round trip; headers round trip; HEAD with text error on its row; malformed header line
 - [x] 6.6 `headersFromText` tracks names in a `Set` and builds the result with `Object.fromEntries` in `ui/app.js`; `Constructor`/`__proto__` case in `TestUIHTTPHeadersText`
+- [x] 6.7 Expected-status placeholder is a valid example (`2xx,302`), not the range-looking `200-399`
 
 ## 7. Docs and live stack
 

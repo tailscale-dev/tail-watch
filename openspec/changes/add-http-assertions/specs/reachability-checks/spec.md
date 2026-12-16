@@ -132,14 +132,20 @@ check string, log line, error, metric label or event payload.
   check fails
 - **THEN** the error's body excerpt shows `[header]` in place of the value
 
+#### Scenario: Nested header values redacted
+
+- **WHEN** a target sets `A-Short: demo` and `B-Long: xx-demo-yy-secretish`, and the
+  server echoes `xx-demo-yy-secretish` in a body that fails the text check
+- **THEN** the error's body excerpt shows `[header]` in its place and does not contain
+  `secretish`
+
 ### Requirement: HTTP header restrictions
 
 Loading SHALL reject an `http_headers` entry with an invalid name, an empty or invalid
 value, a `Host` value that is not a valid host, a name equal to another ignoring case, a
 lowercase name containing `auth`, `cookie`, `token`, `secret`, `passw`, `key`, `session`
-or `credential`, or a name of `Content-Length`, `Transfer-Encoding`, `Connection`,
-`Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Upgrade` or `Expect`, and SHALL
-reject `http_headers` on a target with no `http:` check.
+or `credential`, or a transport header (see below), and SHALL reject `http_headers` on a
+target with no `http:` check.
 
 #### Scenario: Credential header rejected
 
@@ -157,3 +163,15 @@ reject `http_headers` on a target with no `http:` check.
 
 - **WHEN** a target sets `http_headers` and lists only `tcp:443`
 - **THEN** loading fails with an error naming the target and `http_headers`
+
+### Requirement: HTTP transport headers rejected
+
+Loading SHALL reject an `http_headers` entry named `Content-Length`, `Transfer-Encoding`,
+`Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Upgrade`, `Expect` or
+`Accept-Encoding`, ignoring case. The client sets these, and `Accept-Encoding` would turn
+off response decompression, so a body text check would read compressed bytes.
+
+#### Scenario: Accept-Encoding rejected
+
+- **WHEN** a target sets `http_headers: {Accept-Encoding: gzip}`
+- **THEN** loading fails with an error naming the target and `Accept-Encoding`

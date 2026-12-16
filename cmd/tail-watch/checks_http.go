@@ -284,21 +284,42 @@ func (c httpCheck) Run(ctx context.Context, env netEnv, t *Target) (Result, erro
 
 // bodyExcerpt redacts configured header values on the full body, then keeps
 // the first httpExcerpt bytes. Redacting after the cut would leave the prefix
-// of a value that straddles the boundary.
+// of a value that straddles the boundary. The longest value is replaced
+// first, so a shorter value nested inside a longer one cannot split it.
 func bodyExcerpt(body []byte, t *Target) string {
 	s := string(body)
 	if t != nil {
-		for _, h := range t.HTTPHeaders {
-			if h.Value == "" {
-				continue
-			}
-			s = strings.ReplaceAll(s, h.Value, "[header]")
+		for _, value := range headerValuesLongestFirst(t.HTTPHeaders) {
+			s = strings.ReplaceAll(s, value, "[header]")
 		}
 	}
 	if len(s) > httpExcerpt {
 		s = s[:httpExcerpt]
 	}
 	return s
+}
+
+// headerValuesLongestFirst copies header values, skipping empties, longest
+// first. Equal lengths are ordered by the value. The copy leaves HTTPHeaders
+// in its original order.
+func headerValuesLongestFirst(headers []httpHeader) []string {
+	values := make([]string, 0, len(headers))
+	for _, h := range headers {
+		if h.Value == "" {
+			continue
+		}
+		values = append(values, h.Value)
+	}
+	slices.SortFunc(values, func(a, b string) int {
+		if len(a) != len(b) {
+			if len(a) > len(b) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	return values
 }
 
 func applyHTTPHeaders(req *http.Request, t *Target) {
@@ -368,6 +389,9 @@ func httpHeaderProblem(name, value string, seen map[string]string) string {
 			"header %q may carry a credential; http_headers takes only non-secret headers",
 			name,
 		)
+	}
+	if canon == "Accept-Encoding" {
+		return fmt.Sprintf("header %q disables response decompression", name)
 	}
 	if framingHeader(canon) {
 		return fmt.Sprintf("header %q is a framing header", name)

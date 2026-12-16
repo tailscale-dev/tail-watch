@@ -44,6 +44,8 @@ func TestHTTPLegacyParse(t *testing.T) {
 			host: "fd7a:115c:a1e0::1", text: "", match: false,
 		},
 		{in: "http:http://h/a b", url: "http://h/a b", host: "h", text: "", match: false},
+		{in: "http:HTTP://h/a b", url: "HTTP://h/a b", host: "h", text: "", match: false},
+		{in: "http:HtTpS://h/x|a b", url: "HtTpS://h/x", host: "h", text: "a b", match: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {
@@ -367,6 +369,60 @@ func TestHTTPBodyExcerptRedactsStraddle(t *testing.T) {
 	}
 }
 
+func TestHTTPBodyExcerptRedactsNestedValues(t *testing.T) {
+	t.Parallel()
+	const short = "demo"
+	const long = "xx-demo-yy-secretish"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "echo: "+r.Header.Get("B-Long"))
+	}))
+	t.Cleanup(srv.Close)
+	chk := mustHTTP(t, "http:"+srv.URL+"/|not-in-body")
+	headers := []httpHeader{
+		{Name: "A-Short", Value: short},
+		{Name: "B-Long", Value: long},
+	}
+	_, err := chk.Run(context.Background(), new(fakeEnv), testTarget(httpHost(t, srv.URL), headers))
+	if err == nil {
+		t.Fatal("expected body mismatch")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "secretish") || strings.Contains(msg, "xx-") {
+		t.Fatalf("error contains a header value: %s", msg)
+	}
+	if !strings.Contains(msg, "[header]") {
+		t.Fatalf("error %s", msg)
+	}
+	if headers[0].Name != "A-Short" || headers[1].Name != "B-Long" {
+		t.Fatalf("headers reordered: %+v", headers)
+	}
+}
+
+func TestHTTPBodyExcerptRedactsOverlappingValues(t *testing.T) {
+	t.Parallel()
+	const left = "abc-def"
+	const right = "def-ghi"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "abc-def-ghi")
+	}))
+	t.Cleanup(srv.Close)
+	chk := mustHTTP(t, "http:"+srv.URL+"/|not-in-body")
+	headers := []httpHeader{
+		{Name: "X-Left", Value: left},
+		{Name: "X-Right", Value: right},
+	}
+	_, err := chk.Run(context.Background(), new(fakeEnv), testTarget(httpHost(t, srv.URL), headers))
+	if err == nil {
+		t.Fatal("expected body mismatch")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, left) || strings.Contains(msg, right) {
+		t.Fatalf("error contains a header value: %s", msg)
+	}
+}
+
 func TestHTTPHeaderRejections(t *testing.T) {
 	t.Parallel()
 	const secret = "hdr-secret-value"
@@ -501,6 +557,11 @@ func TestHTTPHeaderRejections(t *testing.T) {
 			name: "expect", checks: httpCheck,
 			headers: map[string]string{"Expect": secret},
 			want:    []string{"Expect", "framing"},
+		},
+		{
+			name: "accept-encoding", checks: httpCheck,
+			headers: map[string]string{"Accept-Encoding": "gzip"},
+			want:    []string{"Accept-Encoding", "disables response decompression"},
 		},
 		{
 			name: "no http check", headers: map[string]string{"Accept": secret}, checks: []string{"tcp:443"},

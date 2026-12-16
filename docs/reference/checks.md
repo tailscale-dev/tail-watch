@@ -108,9 +108,10 @@ Behavior:
   its lowercase form contains `auth`, `cookie`, `token`, `secret`, `passw`,
   `key`, `session` or `credential` (so `X-Monkey` is rejected because it
   contains `key`), when the value is empty, when its canonical name
-  duplicates another header, or when it is a framing header
+  duplicates another header, when it is a framing header
   (`Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`,
-  `Proxy-Connection`, `TE`, `Trailer`, `Upgrade`, `Expect`). Values are
+  `Proxy-Connection`, `TE`, `Trailer`, `Upgrade`, `Expect`), or when it
+  is `Accept-Encoding`, which disables response decompression. Values are
   never logged or placed in errors. In a body excerpt, configured header
   values are replaced by `[header]`. tail-watch has no secret source for
   check headers, so a check that needs credentials is not supported.
