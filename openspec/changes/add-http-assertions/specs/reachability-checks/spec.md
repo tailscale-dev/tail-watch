@@ -112,7 +112,8 @@ the check.
 A target's `http_headers` map SHALL add each header to every `http:` check on that
 target. A `Host` entry SHALL set the request's Host header only; the connection and the
 verified TLS name SHALL still come from the URL. Header values SHALL NOT appear in a
-check string, log line, error, metric label or event payload.
+check string, log line, error, metric label or event payload. A body text failure on a
+target with `http_headers` SHALL carry no body excerpt.
 
 #### Scenario: Header sent
 
@@ -126,24 +127,17 @@ check string, log line, error, metric label or event payload.
   and lists `http:http://10.20.0.50/`
 - **THEN** the request connects to `10.20.0.50` with Host header `admin.internal`
 
-#### Scenario: Echoed header value redacted
+#### Scenario: Excerpt withheld for a target with headers
 
-- **WHEN** the server echoes a configured header value in its body and the body text
-  check fails
-- **THEN** the error's body excerpt shows `[header]` in place of the value
+- **WHEN** a target sets `http_headers: {X-Tail-Watch-Probe: demo}`, the server echoes
+  `demo` in its body, and the body text check for `ok` fails
+- **THEN** the error is `body missing "ok" (excerpt withheld: target sends http_headers)`
+  and contains no body bytes
 
-#### Scenario: Nested header values redacted
+#### Scenario: Excerpt kept for a target without headers
 
-- **WHEN** a target sets `A-Short: demo` and `B-Long: xx-demo-yy-secretish`, and the
-  server echoes `xx-demo-yy-secretish` in a body that fails the text check
-- **THEN** the error's body excerpt shows `[header]` in its place and does not contain
-  `secretish`
-
-#### Scenario: Overlapping header values redacted
-
-- **WHEN** a target sets `A-Short: abc-def` and `B-Long: def-ghi-jkl`, and the server
-  echoes `abc-def-ghi-jkl` in a body that fails the text check
-- **THEN** the error's body excerpt shows `[header]` and contains neither `abc` nor `jkl`
+- **WHEN** a target without `http_headers` fails a body text check
+- **THEN** the error still carries the first 300 bytes of the body
 
 ### Requirement: HTTP header restrictions
 

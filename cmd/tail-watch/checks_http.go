@@ -87,15 +87,29 @@ func (e *httpStatusError) Error() string {
 
 // httpBodyError is an HTTP check whose body did not contain the required text.
 type httpBodyError struct {
-	text    string
-	excerpt string
+	text     string
+	excerpt  string
+	withheld bool
 }
 
 func (e *httpBodyError) Error() string {
 	if e == nil {
 		return "body missing"
 	}
+	if e.withheld {
+		return fmt.Sprintf("body missing %q (excerpt withheld: target sends http_headers)", e.text)
+	}
 	return fmt.Sprintf("body missing %q; first 300 bytes: %q", e.text, e.excerpt)
+}
+
+func httpBodyFailure(text string, body []byte, t *Target) *httpBodyError {
+	if t != nil && len(t.HTTPHeaders) > 0 {
+		return &httpBodyError{text: text, excerpt: "", withheld: true}
+	}
+	if len(body) > httpExcerpt {
+		body = body[:httpExcerpt]
+	}
+	return &httpBodyError{text: text, excerpt: string(body), withheld: false}
 }
 
 // parseHTTPCheck parses an http: check. A remainder that starts with http:// or
@@ -275,79 +289,11 @@ func (c httpCheck) Run(ctx context.Context, env netEnv, t *Target) (Result, erro
 		return res, err
 	}
 	if !strings.Contains(string(body), c.text) {
-		err = &httpBodyError{text: c.text, excerpt: bodyExcerpt(body, t)}
+		err = httpBodyFailure(c.text, body, t)
 		res.Err = err
 		return res, err
 	}
 	return res, nil
-}
-
-// bodyExcerpt redacts configured header values on the full body, then keeps
-// the first httpExcerpt bytes. Redacting after the cut would leave the prefix
-// of a value that straddles the boundary. Overlapping matches are one span, so
-// a prefix of either value cannot remain.
-func bodyExcerpt(body []byte, t *Target) string {
-	s := string(body)
-	if t != nil {
-		s = redactBodyValues(s, t.HTTPHeaders)
-	}
-	if len(s) > httpExcerpt {
-		s = s[:httpExcerpt]
-	}
-	return s
-}
-
-// valueSpan is a half-open byte range of the original body.
-type valueSpan struct {
-	start int
-	end   int
-}
-
-func redactBodyValues(body string, headers []httpHeader) string {
-	var spans []valueSpan
-	for _, h := range headers {
-		if h.Value == "" {
-			continue
-		}
-		for from := 0; from < len(body); {
-			rel := strings.Index(body[from:], h.Value)
-			if rel < 0 {
-				break
-			}
-			start := from + rel
-			spans = append(spans, valueSpan{start: start, end: start + len(h.Value)})
-			from = start + 1
-		}
-	}
-	if len(spans) == 0 {
-		return body
-	}
-	slices.SortFunc(spans, func(a, b valueSpan) int {
-		if a.start != b.start {
-			return a.start - b.start
-		}
-		return a.end - b.end
-	})
-	merged := []valueSpan{spans[0]}
-	for _, sp := range spans[1:] {
-		last := merged[len(merged)-1]
-		if sp.start <= last.end {
-			if sp.end > last.end {
-				merged[len(merged)-1].end = sp.end
-			}
-			continue
-		}
-		merged = append(merged, sp)
-	}
-	var b strings.Builder
-	at := 0
-	for _, sp := range merged {
-		b.WriteString(body[at:sp.start])
-		b.WriteString("[header]")
-		at = sp.end
-	}
-	b.WriteString(body[at:])
-	return b.String()
 }
 
 func applyHTTPHeaders(req *http.Request, t *Target) {

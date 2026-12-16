@@ -26,13 +26,14 @@
 - [x] 4.2 `httpCheck.Run` sends `t.HTTPHeaders`; `Host` sets `req.Host`
 - [x] 4.3 `exhaustruct`: add `HTTPHeaders: nil` to every `Target` literal (`classify.go`, `learn.go`, `incidents.go`, tests); deep-copy in `copyTarget`
 - [x] 4.4 Tests in `config_test.go` and `checks_http_test.go`: each rejection rule, the value absent from every error, headers reach the server, `Host` override, headers absent from `Result.Check`
-- [x] 4.5 Redact configured header values in the `body missing` excerpt before truncation in `checks_http.go`; `TestHTTPBodyExcerptRedactsHeaders`
+- [x] 4.5 Redact configured header values in the `body missing` excerpt before truncation in `checks_http.go` (superseded by 4.12)
 - [x] 4.6 Require a valid host for a `Host` header (`httpguts.ValidHostHeader`) in `checks_http.go`; Host case in `TestHTTPHeaderRejections`
-- [x] 4.7 Test a header value that straddles the 300-byte excerpt boundary in `checks_http_test.go`
+- [x] 4.7 Test a header value that straddles the 300-byte excerpt boundary in `checks_http_test.go` (superseded by 4.12)
 - [x] 4.8 `docs/reference/checks.md`: the credential denylist is a guard, not a guarantee; viewers see redacted values
-- [x] 4.9 Redact the union of all header-value matches in `bodyExcerpt`, so a nested or overlapping value cannot break another's match; nested and overlapping tests
+- [x] 4.9 Redact the union of all header-value matches in `bodyExcerpt` (superseded by 4.12)
 - [x] 4.10 Reject `Accept-Encoding` (it turns off Go's gzip decompression); row in `TestHTTPHeaderRejections`; `docs/reference/checks.md`
 - [x] 4.11 Test the case-insensitive legacy prefix (`HTTP://`, `HtTpS://`) in `checks_http_test.go`
+- [x] 4.12 Withhold the body excerpt for a target with `http_headers` and delete the substring redaction; tests for a header target (no body bytes) and a header-less target (300-byte excerpt kept)
 
 ## 5. Monitor API
 

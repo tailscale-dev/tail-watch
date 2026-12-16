@@ -289,7 +289,7 @@ func TestClassifyErr(t *testing.T) {
 		{name: "deadline", err: ctx.Err(), want: errTimeout},
 		{name: "http status", err: &httpStatusError{code: 500, want: ""}, want: errHTTP},
 		{name: "http status set", err: &httpStatusError{code: 200, want: "401"}, want: errHTTP},
-		{name: "http body", err: &httpBodyError{text: "DSM", excerpt: "nope"}, want: errHTTP},
+		{name: "http body", err: &httpBodyError{text: "DSM", excerpt: "nope", withheld: false}, want: errHTTP},
 		{
 			name: "x509",
 			err: x509.CertificateInvalidError{Cert: new(x509.Certificate), Reason: x509.Expired,

@@ -96,7 +96,9 @@ Behavior:
 - The text after the first `|` is a literal, case-sensitive substring that
   must appear in the first 1 MiB of the body. If it is missing, the check
   fails with `body missing "<text>"; first 300 bytes: "<excerpt>"`. The URL
-  part therefore cannot contain `|`.
+  part therefore cannot contain `|`. On a target with `http_headers` the
+  excerpt is withheld, because the server may echo a header value:
+  `body missing "<text>" (excerpt withheld: target sends http_headers)`.
 - Opens a new connection for every run, ignores `HTTP_PROXY` and related
   environment variables, and verifies TLS certificates.
 - With `insecure_tls: true` on the target, certificate verification is skipped
@@ -112,8 +114,8 @@ Behavior:
   (`Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`,
   `Proxy-Connection`, `TE`, `Trailer`, `Upgrade`, `Expect`), or when it
   is `Accept-Encoding`, which disables response decompression. Values are
-  never logged or placed in errors. In a body excerpt, configured header
-  values are replaced by `[header]`. tail-watch has no secret source for
+  never logged or placed in errors, and a `body missing` error on the
+  target carries no body excerpt. tail-watch has no secret source for
   check headers, so a check that needs credentials is not supported.
   The credential denylist is a guard, not a guarantee: a credential in a
   header whose name it misses, such as `X-Signature`, is accepted, so never

@@ -130,13 +130,14 @@ Rules:
   shared proxy without weakening "the URL addresses the target".
 - A `Host` value must also pass `httpguts.ValidHostHeader`: Go rewrites an invalid
   Host when it writes the request, so the check would reach another virtual host.
-- A server can echo a request header into its body. Before a body excerpt goes into a
-  `body missing` error, every configured header value in it is replaced with
-  `[header]`, on the whole body before truncation, so no value or prefix of one
-  reaches the error. Every occurrence of every value is found in the original body and
-  the union of those spans becomes `[header]`. Replacing values one after another leaks
-  either way: shorter first breaks a value that contains it, and longer first breaks a
-  value that overlaps it (`abc-def` and `def-ghi-jkl` in `abc-def-ghi-jkl` left `abc-`).
+- A server can echo a request header into its body, and the `body missing` error
+  carries a 300-byte excerpt that is logged, returned by the probe and sent in event
+  payloads. When the target has `http_headers`, that error carries no excerpt:
+  `body missing "<text>" (excerpt withheld: target sends http_headers)`. A target
+  without headers keeps the excerpt. Substring redaction (`[header]` in place of each
+  value) was tried first and cannot be made leak-proof: four review rounds found nested
+  values, overlapping values, a value cut at the 1 MiB read limit, and memory growth, and
+  each fix made the matcher more complex. Withholding is correct by construction.
 - A target with `http_headers` and no `http:` check fails to load, so a setting is
   never silently ignored.
 - Error messages name the target and the header name, never the value.

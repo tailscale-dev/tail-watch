@@ -9,8 +9,10 @@
 - An `http:` check can expect a status set (`status=401`, `status=2xx,302`)
   and send `HEAD`. A target's `http_headers` adds non-secret request headers
   to every `http:` check on it. With `collector.authorization` on, viewers
-  see header names with the value `[redacted]`. Redirects are still not
-  followed. See [Checks](docs/reference/checks.md).
+  see header names with the value `[redacted]`. A failed body text check on
+  a target with `http_headers` reports no body excerpt, since the server may
+  echo a header value. Redirects are still not followed. See
+  [Checks](docs/reference/checks.md).
 - A `pagerduty` sink opens a PagerDuty alert through the Events API v2 on
   `target.down` and resolves it on `target.recovered`, with `dedup_key`
   `<target>/<check>`. The integration key comes from `routing_key_env`,

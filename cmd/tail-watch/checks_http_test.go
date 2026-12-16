@@ -320,7 +320,7 @@ func TestHTTPHeadersSent(t *testing.T) {
 	}
 }
 
-func TestHTTPBodyExcerptRedactsHeaders(t *testing.T) {
+func TestHTTPBodyExcerptWithheld(t *testing.T) {
 	t.Parallel()
 	const secret = "probe-secret-echo"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -331,106 +331,28 @@ func TestHTTPBodyExcerptRedactsHeaders(t *testing.T) {
 	chk := mustHTTP(t, "http:"+srv.URL+"/|not-in-body")
 	headers := []httpHeader{{Name: "X-Tail-Watch-Probe", Value: secret}}
 	_, err := chk.Run(context.Background(), new(fakeEnv), testTarget(httpHost(t, srv.URL), headers))
-	if err == nil {
-		t.Fatal("expected body mismatch")
-	}
-	if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "[header]") {
-		t.Fatalf("error %s", err)
-	}
-}
-
-func TestHTTPBodyExcerptRedactsStraddle(t *testing.T) {
-	t.Parallel()
-	const secret = "boundary-secret"
-	const pad = 295
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, strings.Repeat("x", pad)+r.Header.Get("X-Tail-Watch-Probe")+" tail")
-	}))
-	t.Cleanup(srv.Close)
-	chk := mustHTTP(t, "http:"+srv.URL+"/|not-in-body")
-	headers := []httpHeader{{Name: "X-Tail-Watch-Probe", Value: secret}}
-	_, err := chk.Run(context.Background(), new(fakeEnv), testTarget(httpHost(t, srv.URL), headers))
-	if err == nil || !strings.Contains(err.Error(), "body missing") {
+	const want = `body missing "not-in-body" (excerpt withheld: target sends http_headers)`
+	if err == nil || err.Error() != want || strings.Contains(err.Error(), secret) {
 		t.Fatalf("error %v", err)
 	}
-	msg := err.Error()
-	if strings.Contains(msg, " tail") {
-		t.Fatalf("value did not straddle the excerpt: %s", msg)
-	}
-	if strings.Contains(msg, secret[:5]) {
-		t.Fatalf("error contains the value prefix %q: %s", secret[:5], msg)
-	}
-	for i := 0; i+5 <= len(secret); i++ {
-		part := secret[i : i+5]
-		if strings.Contains(msg, part) {
-			t.Fatalf("error contains %q: %s", part, msg)
-		}
+	if _, ok := errors.AsType[*httpBodyError](err); !ok {
+		t.Fatalf("errors.AsType httpBodyError: %v", err)
 	}
 }
 
-func TestHTTPBodyExcerptRedactsNestedValues(t *testing.T) {
+func TestHTTPBodyExcerpt(t *testing.T) {
 	t.Parallel()
-	const short = "demo"
-	const long = "xx-demo-yy-secretish"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, "echo: "+r.Header.Get("B-Long"))
-	}))
-	t.Cleanup(srv.Close)
-	chk := mustHTTP(t, "http:"+srv.URL+"/|not-in-body")
-	headers := []httpHeader{
-		{Name: "A-Short", Value: short},
-		{Name: "B-Long", Value: long},
-	}
-	_, err := chk.Run(context.Background(), new(fakeEnv), testTarget(httpHost(t, srv.URL), headers))
-	if err == nil {
-		t.Fatal("expected body mismatch")
-	}
-	msg := err.Error()
-	if strings.Contains(msg, "secretish") || strings.Contains(msg, "xx-") {
-		t.Fatalf("error contains a header value: %s", msg)
-	}
-	if !strings.Contains(msg, "[header]") {
-		t.Fatalf("error %s", msg)
-	}
-	if headers[0].Name != "A-Short" || headers[1].Name != "B-Long" {
-		t.Fatalf("headers reordered: %+v", headers)
-	}
-}
-
-func TestHTTPBodyExcerptRedactsOverlappingValues(t *testing.T) {
-	t.Parallel()
-	const short = "abc-def"
-	const long = "def-ghi-jkl"
+	body := strings.Repeat("a", 300) + strings.Repeat("b", 100)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, "abc-def-ghi-jkl")
+		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(srv.Close)
 	chk := mustHTTP(t, "http:"+srv.URL+"/|not-in-body")
-	headers := []httpHeader{
-		{Name: "A-Short", Value: short},
-		{Name: "B-Long", Value: long},
-	}
-	_, err := chk.Run(context.Background(), new(fakeEnv), testTarget(httpHost(t, srv.URL), headers))
-	if err == nil {
-		t.Fatal("expected body mismatch")
-	}
-	msg := err.Error()
-	if !strings.Contains(msg, "[header]") {
-		t.Fatalf("error %s", msg)
-	}
-	if strings.Contains(msg, "abc") || strings.Contains(msg, "jkl") {
-		t.Fatalf("error contains a header fragment: %s", msg)
-	}
-	for _, value := range []string{short, long} {
-		for i := 0; i+4 <= len(value); i++ {
-			part := value[i : i+4]
-			if strings.Contains(msg, part) {
-				t.Fatalf("error contains %q: %s", part, msg)
-			}
-		}
+	_, err := chk.Run(context.Background(), new(fakeEnv), testTarget(httpHost(t, srv.URL), nil))
+	want := `body missing "not-in-body"; first 300 bytes: "` + strings.Repeat("a", 300) + `"`
+	if err == nil || err.Error() != want {
+		t.Fatalf("error %v", err)
 	}
 }
 
