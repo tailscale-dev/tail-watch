@@ -147,8 +147,10 @@ window that is overrunning with no gap. A `DELETE` followed by a `POST` would
 leave up to one tick in which a down target pages.
 
 Only monitors the list shows can be silenced: YAML and UI monitors, not
-learned (implicit) routers. A silenced parent already quiets its dependents:
-they become `SUPPRESSED`, which never pages.
+learned (implicit) routers. While a silenced parent is down, its
+dependents are `SUPPRESSED`, which never pages, so they need no silence of
+their own. A silence on a parent that stays up does not hide a dependent's
+own failure.
 
 ### D6. Store: `silences.json`, published to the notifier
 

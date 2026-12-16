@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -41,6 +42,9 @@ type notifierConfig struct {
 	Jitter func() float64
 	// IntakeCap overrides the 4096-slot intake for tests.
 	IntakeCap int
+	// Silences is the maintenance-window store. Nil means nothing is silenced.
+	// The notifier reads only the published map and does not take the store mutex.
+	Silences *silenceStore
 }
 
 // notifier turns alert transitions into incidents and sink deliveries. One
@@ -180,6 +184,8 @@ func (n *notifier) Stop() {
 
 func (n *notifier) loop(ctx context.Context) {
 	defer n.wg.Done()
+	// silencedPrev is the set from the previous tick. Only this goroutine touches it.
+	var silencedPrev map[string]struct{}
 	tk, tick := n.clock.NewTicker(reconcileInterval)
 	defer tk.Stop()
 	for {
@@ -187,6 +193,7 @@ func (n *notifier) loop(ctx context.Context) {
 		case tr := <-n.intake:
 			n.handle(tr)
 		case <-tick:
+			silencedPrev = n.releaseSilences(silencedPrev)
 			n.reconcile()
 			n.retryPersist()
 		case <-ctx.Done():
@@ -255,17 +262,13 @@ func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 		}
 		return n.closeLocked(inc, n.clock.Now(), nil, reasonRemoved)
 	}
-	switch mapTransition(tr, inc != nil) {
+	kind := mapTransition(tr, inc != nil)
+	if n.withholdLocked(name, kind) {
+		return false
+	}
+	switch kind {
 	case mapDown:
-		id, ok := n.newIDLocked(prefixEvent)
-		if !ok {
-			return false
-		}
-		ev := newDownEventIn(id, n.cfg.Collector, tr, n.routes.Load())
-		sinks, mention := n.routeLocked(ev, tr.Target.Route)
-		n.b.openIncident(ev, targetDefOf(tr.Target), downSinceOf(tr), sinks, mention)
-		n.log.Info("incident opened", "target", name, "event", id, "check", tr.Check, "layer", string(tr.Layer))
-		return true
+		return n.openDownLocked(tr)
 	case mapRecovered:
 		return n.closeLocked(inc, tr.At, tr.Dependents, "")
 	case mapEscalate:
@@ -281,6 +284,112 @@ func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 		return false
 	}
 	return false
+}
+
+// withholdLocked drops a down, escalation or flap while name is silenced. The
+// book is unchanged. The caller has already recorded the sequence.
+func (n *notifier) withholdLocked(name string, kind mapKind) bool {
+	switch kind {
+	case mapDown, mapEscalate, mapFlapping:
+	case mapNone, mapRecovered:
+		return false
+	default:
+		return false
+	}
+	sil, ok := n.cfg.Silences.active(name, n.clock.Now())
+	if !ok {
+		return false
+	}
+	typ := EventDown
+	if kind == mapFlapping {
+		typ = EventFlapping
+	}
+	n.m.silenced(typ)
+	n.log.Info("notification silenced",
+		"target", name, "type", string(typ), "ends_at", sil.EndsAt.UTC().Format(time.RFC3339))
+	return true
+}
+
+// openDownLocked opens a down incident for tr, as a mapped down does.
+func (n *notifier) openDownLocked(tr Transition) bool {
+	name := tr.Target.Name
+	id, ok := n.newIDLocked(prefixEvent)
+	if !ok {
+		return false
+	}
+	ev := newDownEventIn(id, n.cfg.Collector, tr, n.routes.Load())
+	sinks, mention := n.routeLocked(ev, tr.Target.Route)
+	n.b.openIncident(ev, targetDefOf(tr.Target), downSinceOf(tr), sinks, mention)
+	n.log.Info("incident opened", "target", name, "event", id, "check", tr.Check, "layer", string(tr.Layer))
+	return true
+}
+
+// releaseSilences pages targets whose silence ended since prev. cur is the
+// set silenced at this tick. Snapshots are read before the book lock. A
+// target that stays silenced, including one whose end was extended, is not
+// released. The first tick passes a nil prev and releases nothing.
+func (n *notifier) releaseSilences(prev map[string]struct{}) map[string]struct{} {
+	now := n.clock.Now()
+	cur := n.cfg.Silences.silencedNames(now)
+	ended := endedSilences(prev, cur)
+	if len(ended) == 0 {
+		return cur
+	}
+	snaps := n.snapshotsByName()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	changed := false
+	for _, name := range ended {
+		if n.releaseSilencedLocked(name, snaps[name], now) {
+			changed = true
+		}
+	}
+	if changed {
+		n.commitLocked()
+		n.wakeLocked()
+	}
+	return cur
+}
+
+func endedSilences(prev, cur map[string]struct{}) []string {
+	ended := make([]string, 0)
+	for name := range prev {
+		if _, ok := cur[name]; !ok {
+			ended = append(ended, name)
+		}
+	}
+	slices.Sort(ended)
+	return ended
+}
+
+func (n *notifier) snapshotsByName() map[string]alertSnapshot {
+	out := map[string]alertSnapshot{}
+	if n.cfg.Alerts == nil {
+		return out
+	}
+	for _, s := range n.cfg.Alerts.Snapshots() {
+		out[s.Name] = s
+	}
+	return out
+}
+
+// releaseSilencedLocked opens or escalates name from its latest snapshot.
+// A missing, removed or non-DOWN target sends nothing. The event time is now,
+// so a long silence does not expire or mark the page late.
+func (n *notifier) releaseSilencedLocked(name string, s alertSnapshot, now time.Time) bool {
+	page := false
+	if s.Name == name && !s.Removed && s.State == StateDown {
+		tr := transitionOfSnapshot(s)
+		tr.At = now
+		tr.Flapping = false
+		if inc := n.b.openIncidentFor(name); inc == nil {
+			page = n.openDownLocked(tr)
+		} else {
+			page = n.escalateLocked(inc, tr)
+		}
+	}
+	n.log.Info("silence ended", "target", name, "paged", page)
+	return page
 }
 
 // escalateLocked replaces inc with a new incident when tr's down outranks the

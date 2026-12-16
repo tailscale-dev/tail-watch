@@ -6,6 +6,11 @@
 
 ### Added
 
+- A maintenance silence withholds `target.down`, escalation and flapping for one
+  monitor for up to 24 hours. Create it in the monitor UI or with
+  `POST /api/v1/silences`. A monitor that is still down when the silence ends
+  pages then, and `since` stays at the original failure. See
+  [Silence a monitor](docs/how-to/silence-a-monitor.md).
 - A `pagerduty` sink opens a PagerDuty alert through the Events API v2 on
   `target.down` and resolves it on `target.recovered`, with `dedup_key`
   `<target>/<check>`. The integration key comes from `routing_key_env`,

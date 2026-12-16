@@ -968,6 +968,7 @@ func TestAlerterWiring(t *testing.T) {
 		ui:       false,
 		dynamic:  nil,
 		uiRoutes: nil,
+		silences: nil,
 		registry: nil,
 		resolver: nil,
 		presence: nil,

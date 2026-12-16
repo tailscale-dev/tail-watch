@@ -66,6 +66,8 @@ type monitorManager struct {
 	// published is the route snapshot readers load. When a notifier exists it
 	// is the notifier's pointer, so a route write is what the next down reads.
 	published *atomic.Pointer[routeTable]
+	// silences is the maintenance-window store. Reads use its published map.
+	silences *silenceStore
 
 	mu           sync.Mutex
 	yaml         []Target
@@ -81,12 +83,13 @@ type monitorManager struct {
 func newMonitorManager(cfg *Config, entries []dynamicTarget, reg targetRegistry, alerts snapshotSource,
 	log *slog.Logger,
 ) *monitorManager {
+	clock := tstime.StdClock{}
 	m := &monitorManager{
 		cfg:   cfg,
 		dir:   cfg.Collector.StateDir,
 		reg:   reg,
 		env:   nil,
-		clock: tstime.StdClock{},
+		clock: clock,
 
 		bindChecks: func(*Target) {},
 		alerts:     alerts,
@@ -99,6 +102,7 @@ func newMonitorManager(cfg *Config, entries []dynamicTarget, reg targetRegistry,
 
 		closeIncident: func(string) {},
 		published:     new(atomic.Pointer[routeTable]),
+		silences:      newSilenceStore(cfg.Collector.StateDir, clock, log),
 		mu:            sync.Mutex{},
 		yaml:          nil,
 		entries:       slices.Clone(entries),
@@ -141,6 +145,9 @@ type monitorView struct {
 	// Definition is the stored entry of a UI monitor, so an edit starts from
 	// what the operator typed rather than from resolved defaults.
 	Definition *dynamicTarget `json:"definition,omitempty"`
+	// Silence is the active maintenance window. It is omitted when the
+	// monitor is not silenced.
+	Silence *silence `json:"silence,omitempty"`
 }
 
 func viewOf(t Target) monitorView {
@@ -158,6 +165,7 @@ func viewOf(t Target) monitorView {
 		FailThreshold: t.FailThreshold, RecoverThreshold: t.RecoverThreshold, FlapLimit: t.FlapLimit,
 		FlapWindow: t.FlapWindow.String(), Network: string(t.Network), Checks: checks,
 		Source: source, Readonly: !t.Dynamic, State: "", Dependents: nil, Definition: nil,
+		Silence: nil,
 	}
 }
 
@@ -217,6 +225,9 @@ func (m *monitorManager) list() []monitorView {
 		v.State = states[t.Name]
 		v.Dependents = m.dependents(t.Name)
 		v.Definition = m.definitionOf(t)
+		if sil, ok := m.silences.active(t.Name, m.clock.Now()); ok {
+			v.Silence = &sil
+		}
 		out[i] = v
 	}
 	return out
@@ -378,7 +389,16 @@ func (m *monitorManager) remove(name string) *apiError {
 	}
 	m.entries = next
 	delete(m.live, name)
+	m.dropSilence(name)
 	return nil
+}
+
+// dropSilence ends name's silence after the monitor itself is gone. A failed
+// rewrite is logged and does not fail the delete: the monitor is already stopped.
+func (m *monitorManager) dropSilence(name string) {
+	if _, err := m.silences.remove(name); err != nil {
+		m.log.Error("cannot remove silence for deleted monitor", "target", name, "err", err)
+	}
 }
 
 func (m *monitorManager) rollback() {

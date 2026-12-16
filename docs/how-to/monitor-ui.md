@@ -125,7 +125,8 @@ Steps:
 
 4. The list shows every monitor. YAML monitors are read-only; only monitors
    created in the UI have **Edit** and **Delete**. Monitors behind a down
-   parent show `SUPPRESSED`.
+   parent show `SUPPRESSED`. To withhold pages during maintenance, see
+   [Silence a monitor](silence-a-monitor.md).
 
    ![The monitor list: YAML monitors are read-only, UI monitors have Edit and Delete, and monitors behind a down parent show SUPPRESSED.](../images/monitor-ui-list.png)
 

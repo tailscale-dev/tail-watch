@@ -1,0 +1,411 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
+)
+
+type silenceEnv struct {
+	h     *notifyHarness
+	store *silenceStore
+	logs  *bytes.Buffer
+	sink  *fakeSink
+}
+
+func startSilenced(t *testing.T, maxAge time.Duration) *silenceEnv {
+	t.Helper()
+	sc := testSink("hook")
+	if maxAge != 0 {
+		sc.MaxAge = maxAge
+	}
+	logs := &bytes.Buffer{}
+	h := newHarness(t, harnessOpts{
+		sinks: []SinkConfig{sc}, stateDir: "", tags: nil, intake: 0, scripts: nil, clock: nil,
+	})
+	h.n.log = slog.New(slog.NewJSONHandler(logs, nil))
+	store := newSilenceStore(t.TempDir(), h.clock, h.n.log)
+	h.n.cfg.Silences = store
+	h.start(t)
+	return &silenceEnv{h: h, store: store, logs: logs, sink: h.sinks["hook"]}
+}
+
+func putSilence(t *testing.T, store *silenceStore, target string, start, end time.Time) {
+	t.Helper()
+	_, err := store.set(silence{
+		Target: target, Reason: "maintenance", CreatedBy: "ada",
+		CreatedAt: start.UTC().Truncate(time.Second), EndsAt: end.UTC().Truncate(time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *silenceEnv) silenceUntil(t *testing.T, end time.Time) {
+	t.Helper()
+	putSilence(t, e.store, "nyc-nas", e.h.clock.Now(), end)
+}
+
+func namedSnap(name string, seq uint64, state State, at, since time.Time) alertSnapshot {
+	target := nasTarget()
+	target.Name = name
+	return alertSnapshot{
+		Sequence: seq, Name: name, State: state, Flapping: false,
+		Check: "tcp:445", Layer: layerService, Err: errors.New("connection refused"),
+		Since: since, At: at, Failures: 3,
+		Path:      pathInfo{Kind: "direct", Endpoint: "", DERP: "", Latency: 0},
+		DownSince: since, Removed: false, Dirty: true, Target: target,
+	}
+}
+
+func waitAck(t *testing.T, f *fakeAlerts, name string, seq uint64) {
+	t.Helper()
+	eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.acked[name] >= seq
+	})
+}
+
+func waitSilenced(t *testing.T, h *notifyHarness, typ EventType) {
+	t.Helper()
+	eventually(t, func() bool {
+		return testutil.ToFloat64(h.n.m.silencedC.WithLabelValues(string(typ))) == 1
+	})
+}
+
+func assertNoDropped(t *testing.T, h *notifyHarness) {
+	t.Helper()
+	if n := testutil.CollectAndCount(h.n.m.droppedC); n != 0 {
+		t.Fatalf("tailwatch_notify_dropped_total changed (%d series)", n)
+	}
+}
+
+// tickWhileSilenced advances one reconcile interval and waits until snap is
+// applied, so the loop has recorded the silence before a later advance.
+func (e *silenceEnv) tickWhileSilenced(t *testing.T, snap alertSnapshot) {
+	t.Helper()
+	e.h.alert.setSnapshot(snap)
+	e.h.clock.Advance(reconcileInterval)
+	waitAck(t, e.h.alert, snap.Name, snap.Sequence)
+}
+
+// tickTo advances to at and waits until a probe target is reconciled, which
+// happens after release on that tick.
+func (e *silenceEnv) tickTo(t *testing.T, at time.Time, seq uint64) {
+	t.Helper()
+	e.h.alert.setSnapshot(namedSnap("probe", seq, StateUp, at, time.Time{}))
+	e.h.clock.Advance(at.Sub(e.h.clock.Now()))
+	waitAck(t, e.h.alert, "probe", seq)
+}
+
+func TestSilencedDownOpensNothing(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	end := e.h.clock.Now().Add(2 * time.Hour)
+	e.silenceUntil(t, end)
+	e.h.n.ObserveTransition(downTransition(1, e.h.clock.Now()))
+	waitSilenced(t, e.h, EventDown)
+	if e.sink.callCount() != 0 || len(e.h.n.openIncidents()) != 0 {
+		t.Fatalf("calls %d incidents %d", e.sink.callCount(), len(e.h.n.openIncidents()))
+	}
+	assertNoDropped(t, e.h)
+	out := e.logs.String()
+	for _, want := range []string{"notification silenced", `"target":"nyc-nas"`, `"type":"target.down"`, end.Format(time.RFC3339)} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log missing %s:\n%s", want, out)
+		}
+	}
+}
+
+func TestSilencedFlappingIsWithheld(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	e.silenceUntil(t, e.h.clock.Now().Add(time.Hour))
+	tr := downTransition(1, e.h.clock.Now())
+	tr.Flapping = true
+	e.h.n.ObserveTransition(tr)
+	waitSilenced(t, e.h, EventFlapping)
+	if got := testutil.ToFloat64(e.h.n.m.silencedC.WithLabelValues(string(EventDown))); got != 0 {
+		t.Fatalf("down counter %v", got)
+	}
+	if e.sink.callCount() != 0 || len(e.h.n.openIncidents()) != 0 {
+		t.Fatalf("flap was sent: calls %d incidents %d", e.sink.callCount(), len(e.h.n.openIncidents()))
+	}
+}
+
+func TestSilencedEscalationKeepsWarnIncident(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.h.n.ObserveTransition(tieredTransition(t, 1, StateUp, warnTier, now))
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	opened := e.h.n.openIncidents()
+	if len(opened) != 1 || opened[0].Down.Severity != SeverityWarn {
+		t.Fatalf("warn incident %+v", opened)
+	}
+	e.silenceUntil(t, now.Add(time.Hour))
+	e.h.n.ObserveTransition(tieredTransition(t, 2, StateDown, pageTier, now))
+	waitSilenced(t, e.h, EventDown)
+	if e.sink.callCount() != 1 {
+		t.Fatalf("escalation was sent: %v", e.sink.eventTypes(t))
+	}
+	for _, ev := range deliveredEvents(t, e.sink) {
+		if ev.Type == EventRecovered || ev.Reason == reasonEscalated {
+			t.Fatalf("escalated recovery %+v", ev)
+		}
+	}
+	still := e.h.n.openIncidents()
+	if len(still) != 1 || still[0].ID != opened[0].ID || still[0].Down.Severity != SeverityWarn {
+		t.Fatalf("incident changed: %+v", still)
+	}
+}
+
+func TestRecoveryUnderSilenceIsSent(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.h.n.ObserveTransition(downTransition(1, now))
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	downID := deliveredEvents(t, e.sink)[0].ID
+	e.silenceUntil(t, now.Add(time.Hour))
+	e.h.n.ObserveTransition(upTransition(2, now))
+	eventually(t, func() bool { return e.sink.callCount() == 2 })
+	got := deliveredEvents(t, e.sink)
+	if got[1].Type != EventRecovered || got[1].DownEventID != downID {
+		t.Fatalf("recovery %+v", got[1])
+	}
+}
+
+func TestDownAndUpInsideSilenceSendsNothing(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.silenceUntil(t, now.Add(time.Hour))
+	e.h.n.ObserveTransition(downTransition(1, now))
+	waitSilenced(t, e.h, EventDown)
+	e.h.n.ObserveTransition(upTransition(2, now))
+	waitAck(t, e.h.alert, "nyc-nas", 2)
+	if e.sink.callCount() != 0 || len(e.h.n.openIncidents()) != 0 {
+		t.Fatalf("calls %d incidents %d", e.sink.callCount(), len(e.h.n.openIncidents()))
+	}
+}
+
+func TestQueuedDownSurvivesNewSilence(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	release := make(chan struct{})
+	e.sink.block = release
+	now := e.h.clock.Now()
+	e.h.n.ObserveTransition(downTransition(1, now))
+	eventually(t, func() bool { return len(e.h.n.openIncidents()) == 1 })
+	e.silenceUntil(t, now.Add(time.Hour))
+	close(release)
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	if deliveredEvents(t, e.sink)[0].Type != EventDown {
+		t.Fatal("the down queued before the silence was not delivered")
+	}
+}
+
+func TestSilenceExpiryPagesOnce(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 30*time.Minute)
+	start := e.h.clock.Now()
+	since := start
+	end := start.Add(90 * time.Minute)
+	e.silenceUntil(t, end)
+	e.tickWhileSilenced(t, namedSnap("nyc-nas", 1, StateDown, start, since))
+	if e.sink.callCount() != 0 || len(e.h.n.openIncidents()) != 0 {
+		t.Fatal("the down was sent during the silence")
+	}
+	e.tickTo(t, end, 2)
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 1 || got[0].Type != EventDown || got[0].Late {
+		t.Fatalf("page %+v", got)
+	}
+	if !got[0].Time.Time().Equal(end) || got[0].Since == nil || !got[0].Since.Time().Equal(since) {
+		t.Fatalf("time %s since %v", got[0].Time.Time(), got[0].Since)
+	}
+	out := e.logs.String()
+	if !strings.Contains(out, "silence ended") || !strings.Contains(out, `"target":"nyc-nas"`) ||
+		!strings.Contains(out, `"paged":true`) {
+		t.Fatalf("release log:\n%s", out)
+	}
+}
+
+func TestSilenceEndAfterRecoverySendsNothing(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	start := e.h.clock.Now()
+	end := start.Add(time.Hour)
+	e.silenceUntil(t, end)
+	e.tickWhileSilenced(t, namedSnap("nyc-nas", 1, StateDown, start, start))
+	e.h.alert.setSnapshot(namedSnap("nyc-nas", 2, StateUp, start, time.Time{}))
+	e.h.clock.Advance(end.Sub(e.h.clock.Now()))
+	waitAck(t, e.h.alert, "nyc-nas", 2)
+	if e.sink.callCount() != 0 {
+		t.Fatalf("sent %v", e.sink.eventTypes(t))
+	}
+	if !strings.Contains(e.logs.String(), `"paged":false`) {
+		t.Fatalf("log:\n%s", e.logs.String())
+	}
+}
+
+func TestSilenceEndKeepsExistingIncident(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	start := e.h.clock.Now()
+	end := start.Add(time.Hour)
+	e.h.n.ObserveTransition(downTransition(1, start))
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	opened := e.h.n.openIncidents()
+	e.silenceUntil(t, end)
+	e.tickWhileSilenced(t, namedSnap("nyc-nas", 2, StateDown, start, start))
+	e.tickTo(t, end, 3)
+	if e.sink.callCount() != 1 {
+		t.Fatalf("second down sent: %v", e.sink.eventTypes(t))
+	}
+	still := e.h.n.openIncidents()
+	if len(still) != 1 || still[0].ID != opened[0].ID {
+		t.Fatalf("incident %+v", still)
+	}
+	if !strings.Contains(e.logs.String(), `"paged":false`) {
+		t.Fatalf("log:\n%s", e.logs.String())
+	}
+}
+
+func TestSilenceDeleteReleasesWithinOneTick(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	start := e.h.clock.Now()
+	e.silenceUntil(t, start.Add(2*time.Hour))
+	e.tickWhileSilenced(t, namedSnap("nyc-nas", 1, StateDown, start, start))
+	if _, err := e.store.remove("nyc-nas"); err != nil {
+		t.Fatal(err)
+	}
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 2)
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 1 || got[0].Type != EventDown {
+		t.Fatalf("delete release %+v", got)
+	}
+}
+
+func TestExtendingSilenceReleasesNothing(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	start := e.h.clock.Now()
+	e.silenceUntil(t, start.Add(2*time.Hour))
+	e.tickWhileSilenced(t, namedSnap("nyc-nas", 1, StateDown, start, start))
+	putSilence(t, e.store, "nyc-nas", start, start.Add(4*time.Hour))
+	e.tickTo(t, start.Add(2*time.Hour), 2)
+	if e.sink.callCount() != 0 || strings.Contains(e.logs.String(), "silence ended") {
+		t.Fatalf("extension released a page:\n%s", e.logs.String())
+	}
+}
+
+func TestSuppressedSilenceEndSendsNothing(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	start := e.h.clock.Now()
+	end := start.Add(time.Hour)
+	e.silenceUntil(t, end)
+	e.tickWhileSilenced(t, namedSnap("nyc-nas", 1, StateSuppressed, start, start))
+	e.tickTo(t, end, 2)
+	if e.sink.callCount() != 0 || len(e.h.n.openIncidents()) != 0 {
+		t.Fatalf("suppressed target was paged: %v", e.sink.eventTypes(t))
+	}
+	if !strings.Contains(e.logs.String(), `"paged":false`) {
+		t.Fatalf("log:\n%s", e.logs.String())
+	}
+}
+
+type restoreProbe struct {
+	n int
+}
+
+func (r *restoreProbe) Restore(string, time.Time) error {
+	r.n++
+	return nil
+}
+
+func TestSilenceRestartDoesNotRestore(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	logs := &bytes.Buffer{}
+	h := newHarness(t, harnessOpts{
+		sinks: []SinkConfig{testSink("hook")}, stateDir: dir, tags: nil, intake: 0, scripts: nil, clock: nil,
+	})
+	h.n.log = slog.New(slog.NewJSONHandler(logs, nil))
+	store := newSilenceStore(dir, h.clock, h.n.log)
+	h.n.cfg.Silences = store
+	h.start(t)
+	now := h.clock.Now()
+	putSilence(t, store, "nyc-nas", now, now.Add(time.Hour))
+	h.n.ObserveTransition(downTransition(1, now))
+	waitSilenced(t, h, EventDown)
+	if len(h.n.openIncidents()) != 0 {
+		t.Fatal("a silenced outage opened an incident")
+	}
+	h.n.Stop()
+
+	raw, err := os.ReadFile(filepath.Join(dir, stateFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st notifyState
+	if unmarshalErr := json.Unmarshal(raw, &st); unmarshalErr != nil {
+		t.Fatal(unmarshalErr)
+	}
+	if len(st.Incidents) != 0 {
+		t.Fatalf("state file held incidents: %s", raw)
+	}
+
+	h.clock.Advance(time.Hour)
+	secondLogs := &bytes.Buffer{}
+	second := newHarness(t, harnessOpts{
+		sinks: []SinkConfig{testSink("hook")}, stateDir: dir, tags: nil, intake: 0, scripts: nil, clock: h.clock,
+	})
+	second.n.log = slog.New(slog.NewJSONHandler(secondLogs, nil))
+	second.n.cfg.Silences = store
+	restored := &restoreProbe{n: 0}
+	second.n.restoreOpen(map[string]bool{"nyc-nas": true}, restored, nil)
+	if restored.n != 0 || len(second.n.openIncidents()) != 0 {
+		t.Fatalf("restore calls %d incidents %d", restored.n, len(second.n.openIncidents()))
+	}
+
+	snap := namedSnap("nyc-nas", 4, StateDown, now, now)
+	second.alert.setSnapshot(snap)
+	second.alert.Acknowledge("nyc-nas", 4)
+	prev := second.clock.tickers.Load()
+	ctx, cancel := context.WithCancel(context.Background())
+	second.n.Start(ctx)
+	t.Cleanup(func() { cancel(); second.n.Stop() })
+	eventually(t, func() bool { return second.clock.tickers.Load() > prev })
+
+	second.alert.setSnapshot(namedSnap("probe", 1, StateUp, second.clock.Now(), time.Time{}))
+	second.clock.Advance(reconcileInterval)
+	waitAck(t, second.alert, "probe", 1)
+	if second.sinks["hook"].callCount() != 0 || strings.Contains(secondLogs.String(), "silence ended") {
+		t.Fatalf("first tick released a page:\n%s", secondLogs.String())
+	}
+
+	tr := downTransition(1, second.clock.Now())
+	tr.From = StateUnknown
+	second.n.ObserveTransition(tr)
+	eventually(t, func() bool { return second.sinks["hook"].callCount() == 1 })
+	got := deliveredEvents(t, second.sinks["hook"])
+	if len(got) != 1 || got[0].Type != EventDown {
+		t.Fatalf("fresh page %+v", got)
+	}
+}

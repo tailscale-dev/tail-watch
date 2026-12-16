@@ -35,6 +35,7 @@ type notifyMetrics struct {
 	queueLenG  *prometheus.GaugeVec
 	latencyH   *prometheus.HistogramVec
 	openG      prometheus.Gauge
+	silencedC  *prometheus.CounterVec
 }
 
 func newNotifyMetrics(reg prometheus.Registerer, withOpen bool) *notifyMetrics {
@@ -70,8 +71,14 @@ func newNotifyMetrics(reg prometheus.Registerer, withOpen bool) *notifyMetrics {
 			Buckets: latencyBuckets(),
 		}, []string{labelSink}),
 		openG: nil,
+		silencedC: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metricsPrefix, Name: "notify_silenced_total",
+			Help: "Notifications withheld because the target was silenced, by event type.",
+		}, []string{"type"}),
 	}
-	cols := []prometheus.Collector{m.sentC, m.failedC, m.droppedC, m.persistErr, m.batchSizeH, m.queueLenG, m.latencyH}
+	cols := []prometheus.Collector{
+		m.sentC, m.failedC, m.droppedC, m.persistErr, m.batchSizeH, m.queueLenG, m.latencyH, m.silencedC,
+	}
 	if withOpen {
 		m.openG = prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: metricsPrefix, Name: "open_incidents",
@@ -104,6 +111,12 @@ func (m *notifyMetrics) failed(sink, reason string) {
 func (m *notifyMetrics) dropped(sink, reason string) {
 	if m != nil {
 		m.droppedC.WithLabelValues(sink, reason).Inc()
+	}
+}
+
+func (m *notifyMetrics) silenced(typ EventType) {
+	if m != nil {
+		m.silencedC.WithLabelValues(string(typ)).Inc()
 	}
 }
 

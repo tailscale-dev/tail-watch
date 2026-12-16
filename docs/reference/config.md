@@ -144,6 +144,8 @@ heartbeat:
   is on. See [Manage monitors in the UI](../how-to/monitor-ui.md).
 - `targets.json`: monitors created in the UI. Mode `0600`. Read only when the UI
   is on.
+- `silences.json`: maintenance silences. Mode `0600`. Read only when the UI is
+  on. See [Silence a monitor](../how-to/silence-a-monitor.md).
 
 `state_dir` is required when `ui` is on (startup exits with an error otherwise)
 and when any sink sets `queue: disk`. `--once` ignores `ui`.

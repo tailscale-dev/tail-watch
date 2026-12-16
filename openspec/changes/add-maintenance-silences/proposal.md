@@ -51,8 +51,8 @@ Non-goals:
   (CONTEXT.md: no shared state between collectors); multi-collector silences
   stay in Alertmanager.
 - Silences by site, tag, route or name pattern, recurring maintenance
-  schedules, and silencing learned (implicit) routers by name. Silencing a
-  parent already quiets its dependents through dependency suppression.
+  schedules, and silencing learned (implicit) routers by name. While a
+  silenced parent is down, its dependents are `SUPPRESSED` and do not page.
 - Silences in the YAML config file or from the CLI. The UI and its API are
   the only way to create one.
 - A new payload field or event type. Receivers see an ordinary `target.down`.

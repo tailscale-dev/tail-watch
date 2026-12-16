@@ -14,6 +14,7 @@ const app = {
   monitors: [], routes: [], sinks: [], signature: "", editing: null, deleting: null, probeSave: null,
   lastOk: true, peers: [], pickedName: "", checks: [], routingGen: 0, routingTouched: false,
   previewGen: 0, previewTimer: 0, routeEditing: null, routeDeleting: null, me: null,
+  silencing: null,
 };
 
 async function api(method, path, body) {
@@ -85,6 +86,7 @@ function applyRole() {
   const write = canWrite(me);
   $("#save").disabled = !write;
   $("#route-save").disabled = !write;
+  $("#silence-save").disabled = !write;
   showView();
 }
 
@@ -160,12 +162,24 @@ function cell(label, ...children) {
 function rowFor(m) {
   const name = el("div", { class: "name" }, el("strong", { text: m.name }));
   if (m.parent) name.append(el("span", { class: "muted", text: `behind ${m.parent}` }));
+  if (m.silence) name.append(el("span", { class: "silence-note", text: silenceNote(m.silence, new Date()) }));
   const checks = el("div", { class: "checks" }, ...m.checks.map((c) => el("code", { text: c, title: c })));
   const source = el("span", {
     class: `badge source-${m.source}`,
     text: m.source === "config" ? "Config file" : "UI",
   });
   const actions = el("td", { class: "row-actions" });
+  if (canWrite(app.me)) {
+    if (m.silence) {
+      const end = el("button", { type: "button", text: "End silence", "aria-label": `End silence ${m.name}` });
+      end.addEventListener("click", () => endSilence(m));
+      actions.append(end);
+    } else {
+      const silence = el("button", { type: "button", text: "Silence", "aria-label": `Silence ${m.name}` });
+      silence.addEventListener("click", () => openSilence(m));
+      actions.append(silence);
+    }
+  }
   if (!m.readonly && canWrite(app.me)) {
     const edit = el("button", { type: "button", text: "Edit", "aria-label": `Edit ${m.name}` });
     edit.addEventListener("click", () => openEditor(m));
@@ -552,6 +566,25 @@ function routingText(monitor, routes) {
 
 // --- end route form ---
 
+// --- silence: pure, no DOM; ui_silences_test.go runs this block ---
+function silenceNote(silence, now) {
+  const end = new Date(silence.ends_at);
+  const at = new Date(now);
+  const pad = (n) => String(n).padStart(2, "0");
+  const clock = `${pad(end.getHours())}:${pad(end.getMinutes())}`;
+  const sameDay = end.getFullYear() === at.getFullYear()
+    && end.getMonth() === at.getMonth()
+    && end.getDate() === at.getDate();
+  const when = sameDay ? clock : `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())} ${clock}`;
+  const who = silence.created_by ? silence.created_by : "unknown";
+  return `Silenced until ${when} by ${who}: ${silence.reason}`;
+}
+
+function silencePayload(target, duration, reason) {
+  return { target, reason, duration };
+}
+// --- end silence ---
+
 function fillRouteOptions(routes) {
   const group = $("#route-options");
   group.replaceChildren(...(routes ?? []).map((route) => el("option", {
@@ -931,6 +964,54 @@ function openConfirm(m) {
   $("#confirm-cancel").focus();
 }
 
+function openSilence(m) {
+  app.silencing = m;
+  clearErrors($("#silence-form"));
+  $("#silence-form").reset();
+  $("#silence-duration").value = "2h";
+  $("#silence-title").textContent = `Silence ${m.name}`;
+  $("#silence-dialog").showModal();
+  $("#silence-reason").focus();
+}
+
+async function saveSilence(event) {
+  event.preventDefault();
+  const m = app.silencing;
+  if (!m) return;
+  clearErrors($("#silence-form"));
+  const body = silencePayload(m.name, $("#silence-duration").value, $("#silence-reason").value);
+  const save = $("#silence-save");
+  save.disabled = true;
+  try {
+    const res = await api("POST", "/api/v1/silences", body);
+    if (res.ok) {
+      $("#silence-dialog").close();
+      showBanner(`Silenced ${m.name}.`, "ok");
+      await refresh();
+      return;
+    }
+    showErrors(failureLines(res, `Request failed (HTTP ${res.status}).`), $("#silence-form"));
+  } catch {
+    showErrors(["Could not reach the collector."], $("#silence-form"));
+  } finally {
+    save.disabled = !canWrite(app.me);
+  }
+}
+
+async function endSilence(m) {
+  try {
+    const res = await api("DELETE", `/api/v1/silences/${encodeURIComponent(m.name)}`);
+    if (res.ok) {
+      showBanner(`Ended the silence on ${m.name}.`, "ok");
+      await refresh();
+      return;
+    }
+    showBanner(failureLines(res, `Could not end the silence (HTTP ${res.status}).`).join(" "), "error");
+  } catch {
+    showBanner("Could not reach the collector.", "error");
+  }
+}
+
 async function confirmDelete() {
   const m = app.deleting;
   if (!m) return;
@@ -1187,6 +1268,8 @@ $("#route-form").addEventListener("submit", saveRoute);
 $("#route-cancel").addEventListener("click", () => $("#route-editor").close());
 $("#route-confirm-cancel").addEventListener("click", () => $("#route-confirm").close());
 $("#route-confirm-ok").addEventListener("click", confirmRouteDelete);
+$("#silence-form").addEventListener("submit", saveSilence);
+$("#silence-cancel").addEventListener("click", () => $("#silence-dialog").close());
 window.addEventListener("hashchange", showView);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refresh();

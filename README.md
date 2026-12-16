@@ -32,9 +32,9 @@ suppressed NAS shown as "behind nyc-router"](docs/images/monitor-ui-list.png)
 - **Prometheus metrics, health check and heartbeat.** `/metrics` and `/healthz` sit
   beside a status page at `/`, and an optional dead-man's-switch heartbeat pings an
   external URL so a dead collector still alerts.
-- **An opt-in monitor UI** to add, edit and delete monitors and notification routes
-  on a running collector, with optional viewer and editor roles from your tailnet
-  policy.
+- **An opt-in monitor UI** to add, edit and delete monitors and notification
+  routes, and to silence a monitor during maintenance, on a running collector,
+  with optional viewer and editor roles from your tailnet policy.
 - **One static binary and one YAML file.** It is also a container image, and it can
   run as a sidecar in a Kubernetes ProxyGroup.
 
@@ -106,7 +106,7 @@ Every page is listed in the [documentation index](docs/README.md). Start here:
 | --- | --- |
 | Learn by doing | [Set up your first monitor](docs/tutorial/first-monitor.md), [Receive your first webhook](docs/tutorial/webhook-receiver.md) |
 | Install and secure it | [Deploy](docs/how-to/deploy.md), [Write the ACLs](docs/how-to/acls.md), [Read secrets from setec](docs/how-to/setec-secrets.md), [Troubleshoot](docs/how-to/troubleshoot.md) |
-| Monitor more | [Remote subnets and LANs](docs/how-to/remote-subnets.md), [Kubernetes ProxyGroup](docs/how-to/kubernetes-proxygroup.md), [Manage monitors in the UI](docs/how-to/monitor-ui.md), [Expose the UI as a Tailscale Service](docs/how-to/monitor-ui-service.md), [UI viewer and editor roles](docs/how-to/monitor-ui-roles.md) |
+| Monitor more | [Remote subnets and LANs](docs/how-to/remote-subnets.md), [Kubernetes ProxyGroup](docs/how-to/kubernetes-proxygroup.md), [Manage monitors in the UI](docs/how-to/monitor-ui.md), [Silence a monitor](docs/how-to/silence-a-monitor.md), [Expose the UI as a Tailscale Service](docs/how-to/monitor-ui-service.md), [UI viewer and editor roles](docs/how-to/monitor-ui-roles.md) |
 | Get alerts | [Slack](docs/how-to/slack-sink.md), [Microsoft Teams](docs/how-to/teams-sink.md), [PagerDuty](docs/how-to/pagerduty-sink.md), [Webhook](docs/how-to/webhook-sink.md), [Routes](docs/how-to/notification-routes.md), [Heartbeat](docs/how-to/heartbeat.md) |
 | Look something up | [Configuration](docs/reference/config.md), [Command line](docs/reference/cli.md), [Checks](docs/reference/checks.md), [Metrics](docs/reference/metrics.md), [Event payload](docs/reference/payload.md) |
 | Understand the design | [Failure layers](docs/explanation/failure-layers.md), [Alert state](docs/explanation/alert-state.md), [Incidents and queues](docs/explanation/incidents-and-queues.md), [Monitor UI risks](docs/explanation/monitor-ui-risks.md) |
