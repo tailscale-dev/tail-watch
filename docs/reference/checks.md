@@ -180,9 +180,10 @@ truncated.
 `dns:<name>` asks for an `A` record. The name may end in a dot but not start
 with one, and each label is 1 to 63 bytes. `dns:<name>|<type>` sets the type to
 `A` or `AAAA` (either case). `dns:<name>|<type>|<expect>` also requires one
-answer to equal that address. An `A` expected address must be IPv4, and an
-`AAAA` one IPv6 without a zone. Two checks are duplicates when they ask for the
-same name, type and address, ignoring case and a trailing dot.
+answer to equal that address. An `A` expected address must be IPv4 (not
+IPv4-mapped IPv6), and an `AAAA` one IPv6 without a zone. Two checks are
+duplicates when they ask for the same name, type and address, ignoring case and
+a trailing dot.
 
 The address picks which resolver answers:
 
@@ -208,7 +209,7 @@ records is that address. A CNAME chain passes when a later record has the type.
 
 | Result | Detail |
 | --- | --- |
-| Fail | `DNS NXDOMAIN for <name> (A)`, and the same shape for `SERVFAIL`, `REFUSED`, `FORMERR`, `NOTIMP`, or `RCODE <n>`. |
+| Fail | `DNS NXDOMAIN for <name> (A)`, and the same shape for `SERVFAIL`, `REFUSED`, `FORMERR`, `NOTIMP`, or `RCODE <n>`, including an error reply that leaves out the question. |
 | Fail | `DNS no A record for <name>` when the code is `NOERROR` and that type is absent. The type in the text is the one asked for. |
 | Fail | `DNS A for <name> is 10.0.0.9, 10.0.0.10; want 10.0.0.5` when records came back and none is the expected address. |
 | Fail | `DNS bad response from <addr> for <name> (<type>): ...` when the packet that matches the query cannot be parsed. |

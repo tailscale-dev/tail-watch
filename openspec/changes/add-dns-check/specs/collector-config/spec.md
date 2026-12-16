@@ -47,7 +47,8 @@ with a missing type counted as `A`, and their expected addresses are equal.
 
 - **WHEN** a target lists `dns:`, `dns:bad name`, `dns:nas.corp|MX`,
   `dns:nas.corp|A|fd00::50`, `dns:nas.corp|AAAA|10.0.0.5`, `dns:nas.corp|A|nas`,
-  `dns:.nas.corp`, `dns:nas.corp|AAAA|fe80::1%eth0`, or a name with a 64-byte label
+  `dns:.nas.corp`, `dns:nas.corp|AAAA|fe80::1%eth0`, `dns:nas.corp|A|::ffff:10.0.0.5`,
+  or a name with a 64-byte label
 - **THEN** loading fails with an error naming the target and the check
 
 #### Scenario: Equivalent DNS checks are duplicates

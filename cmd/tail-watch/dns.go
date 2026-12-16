@@ -126,9 +126,11 @@ func parseDNSExpect(raw string, qtype dnsmessage.Type) (netip.Addr, error) {
 	if ip.Zone() != "" {
 		return netip.Addr{}, fmt.Errorf("invalid DNS expected address %q: must not have a zone", raw)
 	}
+	// Reject a mapped address before Unmap, which would make it look like IPv4.
+	mapped := ip.Is4In6()
 	ip = ip.Unmap()
 	switch {
-	case qtype == dnsmessage.TypeA && !ip.Is4():
+	case qtype == dnsmessage.TypeA && (mapped || !ip.Is4()):
 		return netip.Addr{}, fmt.Errorf(
 			"invalid DNS expected address %q: must be an IPv4 address for an A record", raw,
 		)
@@ -368,8 +370,7 @@ func matchDNSPacket(
 	if err != nil || hdr.ID != id || !hdr.Response {
 		return dnsParsed{}
 	}
-	q, err := p.Question()
-	if err != nil || !sameDNSQuestion(q, want) {
+	if !acceptDNSQuestion(&p, hdr.RCode, want) {
 		return dnsParsed{}
 	}
 	if hdr.Truncated && !tcp {
@@ -380,6 +381,17 @@ func matchDNSPacket(
 		return dnsParsed{msg: nil, truncated: false, bad: badDNS(addr, name, qtype, uerr)}
 	}
 	return dnsParsed{msg: &msg, truncated: hdr.Truncated, bad: nil}
+}
+
+// acceptDNSQuestion reports whether the reply's question section is want.
+// A reply with no questions is accepted only when its rcode is not NOERROR,
+// so a spoofed empty success cannot pass the check.
+func acceptDNSQuestion(p *dnsmessage.Parser, rcode dnsmessage.RCode, want dnsmessage.Question) bool {
+	q, err := p.Question()
+	if errors.Is(err, dnsmessage.ErrSectionDone) {
+		return rcode != dnsmessage.RCodeSuccess
+	}
+	return err == nil && sameDNSQuestion(q, want)
 }
 
 func sameDNSQuestion(a, b dnsmessage.Question) bool {

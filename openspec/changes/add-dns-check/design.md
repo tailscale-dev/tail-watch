@@ -75,7 +75,11 @@ would then name a different host than the one probed, which the `http:` rule
   `golang.org/x/net` requirement): random ID, recursion desired, one question.
 - Send it over UDP with `netEnv.Dial(ctx, "udp", addr:53)`, with the
   connection's deadline taken from the context. Read until a response with the
-  query's ID and question arrives; ignore any other packet.
+  query's ID and question arrives; ignore any other packet. A response with the
+  query's ID and no question section is accepted only when its RCODE is not
+  `NOERROR`: resolvers often answer `FORMERR` or `REFUSED` without echoing the
+  question, and waiting would turn a refusal into a timeout. A question-less
+  `NOERROR` is still ignored, so a spoofed packet can only fail the check.
 - When the response has the TC bit, repeat the query over TCP
   (`netEnv.Dial(ctx, "tcp", addr:53)`, two-byte length prefix) and use that
   answer.
@@ -136,6 +140,11 @@ over the tailnet when those sit behind a subnet router.
   ties a split-DNS name to the router its resolver sits behind.
 - Only `dns:` checks get this rule. Other checks on that address keep their
   current behavior.
+- The `tsResolverDNS` guards in `needsTunnel` and `needsICMP` are
+  belt-and-braces: `decideLayer` already returns `service` first, and the
+  address never has a handling peer today, so no test fails when either guard
+  alone is removed. They stay so a future peer match cannot send a disco ping
+  or ICMP echo for it.
 - It is rejected on `network: local` targets and under `collector.local_only`:
   there is no tailscaled to ask, and the address is only reachable through
   Tailscale's route.

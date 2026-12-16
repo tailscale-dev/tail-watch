@@ -81,6 +81,15 @@ SHALL be named as `NXDOMAIN`, `SERVFAIL`, `REFUSED`, `FORMERR` or `NOTIMP`, or a
 - **WHEN** the resolver does not answer before the timeout
 - **THEN** the check fails with a timeout error
 
+#### Scenario: Error response without a question section fails with its rcode
+
+- **WHEN** the resolver answers with the query's ID, no question section, and
+  `REFUSED` or `FORMERR`
+- **THEN** the check fails at once with an error naming that response code, not a
+  timeout
+- **AND** a response with the query's ID, no question section and `NOERROR` is
+  ignored
+
 ### Requirement: DNS check through tailscaled
 
 A `dns:` check on a target whose `addr` is Tailscale's resolver address
