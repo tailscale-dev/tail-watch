@@ -310,6 +310,47 @@ func TestSelfHealthAnnounce(t *testing.T) {
 	}
 }
 
+func TestSelfHealthOverdueSettleBeforeAnnounce(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
+	f := newHealthFixture(t, start)
+	f.apply(healthNotify(ipn.Stopped))
+	f.advance(10 * time.Second)
+	f.apply(healthNotify(ipn.Running))
+	f.advance(2 * time.Minute)
+	if n := len(f.nt.impairedNotes()) + len(f.nt.recoveredNotes()); n != 0 {
+		t.Fatalf("collector events = %d, want none", n)
+	}
+	if got := testutil.ToFloat64(f.h.impaired); got != 0 {
+		t.Fatalf("impaired after the jump = %v", got)
+	}
+}
+
+func TestSelfHealthEqualDeadlinesAnnounceFirst(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
+	f := newHealthFixture(t, start)
+	f.apply(healthNotify(ipn.Stopped))
+	f.advance(30 * time.Second)
+	f.apply(healthNotify(ipn.Running))
+	f.advance(2 * time.Minute)
+	if len(f.nt.impairedNotes()) != 1 || len(f.nt.recoveredNotes()) != 1 {
+		t.Fatalf("impaired %d recovered %d, want 1 and 1", len(f.nt.impairedNotes()), len(f.nt.recoveredNotes()))
+	}
+	impairedAt, recoveredAt := -1, -1
+	for i, line := range f.order.snapshot() {
+		switch line {
+		case "notifier impaired":
+			impairedAt = i
+		case "notifier recovered":
+			recoveredAt = i
+		}
+	}
+	if impairedAt < 0 || recoveredAt < impairedAt {
+		t.Fatalf("order = %v", f.order.snapshot())
+	}
+}
+
 func TestSelfHealthShortRestart(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
@@ -624,6 +665,93 @@ func TestSelfHealthReconnect(t *testing.T) {
 	h.callbacks.Wait()
 	if got := testutil.ToFloat64(h.impaired); got != 0 {
 		t.Fatalf("impaired after reseed settle = %v", got)
+	}
+}
+
+func TestSelfHealthBackoffResetsAfterLongSession(t *testing.T) {
+	t.Parallel()
+	// util/backoff's unexported initial delay is 10ms, jittered by 0.5x to 1.5x.
+	const (
+		backoffInitial = 10 * time.Millisecond
+		failAttempts   = 4
+	)
+	baseMin := backoffInitial / 2
+	baseMax := backoffInitial * 3 / 2
+	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
+	clock := &armClock{
+		Clock: tstest.NewClock(tstest.ClockOpts{
+			Start: start, Step: 0, TimerChannelSize: 0, FollowRealTime: false,
+		}),
+		armed: make(chan time.Duration, 8),
+	}
+	session := make(chan struct{})
+	drop := make(chan struct{})
+	var calls atomic.Int32
+	h := newSelfHealth(selfHealthConfig{
+		Log:        nil,
+		Clock:      clock,
+		Watch:      nil,
+		Alerter:    nil,
+		Notifier:   nil,
+		Registerer: prometheus.NewRegistry(),
+		Restored:   nil,
+	})
+	h.watch = func(ctx context.Context, _ ipn.NotifyWatchOpt) (ipnWatch, error) {
+		n := calls.Add(1)
+		if n <= failAttempts {
+			return nil, errors.New("bus down")
+		}
+		if n == failAttempts+1 {
+			close(session)
+			return &gateWatch{ch: nil, done: drop}, nil
+		}
+		return &gateWatch{ch: nil, done: ctx.Done()}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		h.run(ctx)
+		close(done)
+	}()
+	var grown time.Duration
+	for range failAttempts {
+		d := waitArmed(t, clock.armed)
+		if d > grown {
+			grown = d
+		}
+		clock.Advance(d)
+	}
+	minGrown := time.Duration(failAttempts*failAttempts) * backoffInitial / 2
+	if grown < minGrown {
+		t.Fatalf("backoff grew to %s, want at least %s", grown, minGrown)
+	}
+	select {
+	case <-session:
+	case <-time.After(5 * time.Second):
+		t.Fatal("long session did not start")
+	}
+	clock.Advance(selfHealthBackoffMax)
+	close(drop)
+	reset := waitArmed(t, clock.armed)
+	if reset < baseMin || reset >= baseMax {
+		t.Fatalf("reconnect backoff %s, want [%s, %s)", reset, baseMin, baseMax)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not return")
+	}
+}
+
+func waitArmed(t *testing.T, armed <-chan time.Duration) time.Duration {
+	t.Helper()
+	select {
+	case d := <-armed:
+		return d
+	case <-time.After(5 * time.Second):
+		t.Fatal("backoff timer was not armed")
+		return 0
 	}
 }
 

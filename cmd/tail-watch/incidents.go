@@ -176,28 +176,31 @@ func (b *book) refreshQueueLen(sink string) {
 }
 
 // push queues it for sink, dropping the oldest unattempted event when the
-// queue is full. An attempted event is in flight and is never a victim.
-func (b *book) push(sink string, it *queued) {
+// queue is full. An attempted event is in flight and is never a victim. It
+// reports whether it inserted it: a nil queue, a full queue of in-flight
+// events, and a recovery that is no longer pending insert nothing.
+func (b *book) push(sink string, it *queued) bool {
 	q := b.queues[sink]
 	if q == nil {
-		return
+		return false
 	}
 	for q.Len() >= q.limit {
 		victim := q.oldestPending()
 		if victim == nil {
 			b.dropItem(sink, it, reasonQueueFull)
-			return
+			return false
 		}
 		q.Remove(victim.Seq)
 		b.dropItem(sink, victim, reasonQueueFull)
 	}
 	if it.Event.Type == EventRecovered {
 		if _, d := b.delivery(it, sink); d == nil || d.Rec != phasePending {
-			return
+			return false
 		}
 	}
 	q.push(it)
 	b.refreshQueueLen(sink)
+	return true
 }
 
 // openIncident records a new outage and queues its down event for sinks.

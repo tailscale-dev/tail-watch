@@ -214,8 +214,9 @@ released and rechecked, the same way a recovered router releases the devices
 behind it. A parent that is still down keeps its children suppressed.
 
 With `collector.state_dir`, queueing `collector.impaired` records the
-impairment in `notification-state.json`, and queueing `collector.recovered`
-clears that record. A restart restores it as already announced. A healthy
+impairment in `notification-state.json`. Ending that impairment clears the
+record even when no sink accepts `collector.recovered`. A restart restores a
+recorded impairment as already announced. A healthy
 tailscaled then ends it with one `collector.recovered` that keeps the original
 `since`, `error`, and collector name. A record saved without a name uses the
 current name. A tailscaled that is still impaired does not send a second

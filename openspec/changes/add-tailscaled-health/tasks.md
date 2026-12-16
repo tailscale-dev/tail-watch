@@ -40,3 +40,4 @@
 - [x] 7.3 Persist an announced impairment in `notification-state.json` and restore it at startup (D8), with a process-restart test whose trigger was acknowledged
 - [x] 7.4 Schedule tailnet targets only after the health watch's first message or connection error, at most 5 seconds (D9), with tests for the broken-network start and an undelayed local target
 - [x] 7.5 Save the collector name with the impairment record and use it for the restored `collector.recovered` (falling back to the current name for a record without one); test a rename across a restart, the connection-error startup path, and the restored tailscaled state and warnings
+- [x] 7.6 Record the impairment only when a sink queued `collector.impaired`, and always clear it when the impairment ends; test the `nextDue` ordering under one overdue advance and the backoff reset after a long session

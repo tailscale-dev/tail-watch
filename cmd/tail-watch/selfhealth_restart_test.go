@@ -64,6 +64,18 @@ func restartSink() SinkConfig {
 	return sc
 }
 
+func downOnlySink() SinkConfig {
+	sc := restartSink()
+	sc.Events = []EventType{EventDown}
+	return sc
+}
+
+func impairedOnlySink() SinkConfig {
+	sc := restartSink()
+	sc.Events = []EventType{EventImpaired}
+	return sc
+}
+
 // restartRig is one process: a notifier with a state dir and a selfHealth on a
 // fake bus, wired the way startCollectors wires them.
 type restartRig struct {
@@ -79,8 +91,13 @@ type restartRig struct {
 
 func newRestartRig(t *testing.T, dir string, clock *countingClock) *restartRig {
 	t.Helper()
+	return newRestartRigSink(t, dir, clock, restartSink())
+}
+
+func newRestartRigSink(t *testing.T, dir string, clock *countingClock, sink SinkConfig) *restartRig {
+	t.Helper()
 	h := newHarness(t, harnessOpts{
-		sinks:    []SinkConfig{restartSink()},
+		sinks:    []SinkConfig{sink},
 		stateDir: dir,
 		tags:     nil,
 		intake:   0,
@@ -287,6 +304,19 @@ func sameTailscaled(got *EventTailscaled, state string, warnings []string) bool 
 	return got != nil && got.State == state && slices.Equal(got.Warnings, warnings)
 }
 
+func savedImpairment(t *testing.T, dir string) bool {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, stateFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st notifyState
+	if err = json.Unmarshal(raw, &st); err != nil {
+		t.Fatal(err)
+	}
+	return st.Impairment != nil
+}
+
 func dropImpairmentCollector(t *testing.T, dir string) {
 	t.Helper()
 	path := filepath.Join(dir, stateFileName)
@@ -370,6 +400,104 @@ func TestRestartWhileStillImpaired(t *testing.T) {
 	second.nextNote(healthNotify(ipn.Running))
 	second.advance(collectorSettle)
 	assertOneRecovered(t, second.sink(), start, wantErr)
+}
+
+func TestRestartOmitsImpairmentNoSinkQueued(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	clock := newRestartClock(start)
+
+	first := newRestartRigSink(t, dir, clock, downOnlySink())
+	first.start()
+	first.nextNote(healthNotify(ipn.Stopped))
+	first.advance(impairedEventDelay)
+	if n := first.sink().callCount(); n != 0 {
+		t.Fatalf("sink calls = %d, want 0", n)
+	}
+	first.stop()
+
+	second := newRestartRigSink(t, dir, clock, downOnlySink())
+	if got := second.harness.n.restoredImpairment(); got != nil {
+		t.Fatalf("restored %+v, want nil", got)
+	}
+	if savedImpairment(t, dir) {
+		t.Fatal("state file records an impairment no sink queued")
+	}
+}
+
+func TestRestartOmitsImpairmentQueueFullInFlight(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	clock := newRestartClock(start)
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	sc := impairedOnlySink()
+	sc.QueueSize = 1
+	first := newRestartRigSink(t, dir, clock, sc)
+	first.harness.sinks[sc.Name].block = release
+	n := first.harness.n
+	n.mu.Lock()
+	it := &queued{
+		Seq: n.b.seq(), IncidentID: "", Event: plainEvent("evt_inflight", n.clock.Now()),
+		Attempted: false, UnitID: "", Mention: "",
+	}
+	n.b.push(sc.Name, it)
+	n.b.beginUnit(sc.Name, it.Event.ID, []*queued{it}, []byte("x"))
+	n.mu.Unlock()
+	first.start()
+	first.nextNote(healthNotify(ipn.Stopped))
+	first.advance(impairedEventDelay)
+	if calls := first.sink().callCount(); calls != 0 {
+		t.Fatalf("sink calls = %d, want 0", calls)
+	}
+	first.stop()
+
+	second := newRestartRigSink(t, dir, clock, sc)
+	if got := second.harness.n.restoredImpairment(); got != nil {
+		t.Fatalf("restored %+v, want nil", got)
+	}
+	if savedImpairment(t, dir) {
+		t.Fatal("state file records an impairment no sink queued")
+	}
+}
+
+func TestRecoveryClearsRecordWhenRecoveredUnqueued(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
+	const wantErr = "tailscaled state Stopped"
+	dir := t.TempDir()
+	clock := newRestartClock(start)
+
+	first := newRestartRigSink(t, dir, clock, impairedOnlySink())
+	first.start()
+	first.nextNote(healthNotify(ipn.Stopped))
+	first.advance(impairedEventDelay)
+	triggered := waitEvents(t, first.sink(), 1)
+	if triggered[0].Type != EventImpaired || triggered[0].Error != wantErr {
+		t.Fatalf("trigger = %+v", triggered[0])
+	}
+	if !savedImpairment(t, dir) {
+		t.Fatal("announced impairment was not recorded")
+	}
+	first.nextNote(healthNotify(ipn.Running))
+	first.advance(collectorSettle)
+	time.Sleep(50 * time.Millisecond)
+	got := deliveredEvents(t, first.sink())
+	if len(got) != 1 || got[0].Type != EventImpaired {
+		t.Fatalf("got %d events %+v, want only collector.impaired", len(got), got)
+	}
+	first.stop()
+	if savedImpairment(t, dir) {
+		t.Fatal("state file kept an impairment after recovery with no collector.recovered sink")
+	}
+
+	second := newRestartRigSink(t, dir, clock, impairedOnlySink())
+	if restored := second.harness.n.restoredImpairment(); restored != nil {
+		t.Fatalf("restored %+v, want nil", restored)
+	}
 }
 
 func TestRestartAfterRecoverySendsNothing(t *testing.T) {

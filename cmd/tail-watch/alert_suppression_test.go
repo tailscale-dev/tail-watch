@@ -234,6 +234,7 @@ func testImpairReleasing(t *testing.T) {
 	pass(al, child)
 	failN(al, parent, "tsping", layerTunnel, 3)
 	recoverTarget(al, parent)
+	tr.wait(t, 2)
 	al.SetCollectorImpaired(true)
 	pass(al, child)
 	requireState(t, al, "nas", StateSuppressed)

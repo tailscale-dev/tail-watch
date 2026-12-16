@@ -203,7 +203,8 @@ neither starts the watch; the flag stays false and the metrics are not registere
 An announced impairment is persisted; an unannounced one is not. The notifier records the
 impairment (start time, error, tailscaled state and warnings, and the collector name) in
 `notification-state.json` when it queues `collector.impaired`, in the same atomic commit,
-and clears it when it queues `collector.recovered`. The file keeps version 1: the field
+when at least one sink queued it, and clears it when the impairment ends, whether or not
+a sink takes `collector.recovered`. The file keeps version 1: the field
 is additive and an older binary ignores it.
 
 At startup a recorded impairment is restored into the health watch as impaired and

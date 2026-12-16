@@ -78,11 +78,15 @@
   targets wait for the first message or connection error, at most 5 seconds
   (`selfHealthStartWait` on `a.clock`). A sink whose `events` list omits
   `collector.impaired` and `collector.recovered` hears nothing while tailnet
-  targets are held in `SUPPRESSED`. An announced impairment is recorded in
-  `notification-state.json` and restored into the new watch already announced,
-  with the alerter flag set before targets are scheduled. The record's
-  `collector` name is what the restored `collector.recovered` uses; an empty
-  name falls back to the current collector. `markUnreachable` closes the
+  targets are held in `SUPPRESSED`. The impairment is written to
+  `notification-state.json` only when a sink queued `collector.impaired`.
+  `collector.recovered` clears that record even when no sink accepts it. A
+  restart restores a recorded impairment already announced, with the alerter
+  flag set before targets are scheduled. The record's `collector` name is what
+  the restored `collector.recovered` uses; an empty name falls back to the
+  current collector. `nextDue` applies an overdue settle before the announce,
+  and equal deadlines announce first. A connected session of at least
+  `selfHealthBackoffMax` resets reconnect backoff. `markUnreachable` closes the
   startup ready channel, so a connection error releases tailnet probes at once.
 - Escalation: while `DOWN`, a check at its threshold whose latest failure outranks the
   trip emits `DOWN -> DOWN` (`alerter.escalate`, the tripping check included). The

@@ -123,9 +123,9 @@ metrics.
 ### Requirement: Announced impairment survives a restart
 
 With `collector.state_dir` set, the notification state SHALL record an impairment when its
-`collector.impaired` is queued and clear it when its `collector.recovered` is queued. At
-startup a recorded impairment SHALL be restored as impaired and already announced, with
-its original start time and reasons, and then end as any impairment does.
+`collector.impaired` is queued for at least one sink and clear it when the impairment
+ends. At startup a recorded impairment SHALL be restored as impaired and already
+announced, with its original start time and reasons, and then end as any impairment does.
 
 #### Scenario: Restart with tailscaled healthy
 
