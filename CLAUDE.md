@@ -25,7 +25,9 @@
   with `http://` or `https://`, ignoring case, takes `status=` and
   `method=GET|HEAD`. A remainder that does keeps the old parse. `http_headers`
   adds non-secret headers to every `http:` check on the target. Values are
-  never logged, and `Host` sets `req.Host`.
+  never logged, and `Host` sets `req.Host`. The value `[redacted]` is refused.
+  With authorization on, `handleList` redacts header values unless `m.authorize`
+  accepts the caller as editor.
 - The monitor UI is off unless `--ui` or `collector.ui`: `dynamic.go` (`targets.json`
   store and startup merge), `monitor_api.go` (manager and handlers, one mutex,
   persist then apply), `monitor_routes.go` (route create, replace and delete,

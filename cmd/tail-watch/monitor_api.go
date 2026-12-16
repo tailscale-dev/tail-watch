@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	maxMonitorBody  = 64 << 10
-	contentTypeJSON = "application/json"
+	maxMonitorBody      = 64 << 10
+	contentTypeJSON     = "application/json"
+	redactedHeaderValue = "[redacted]"
 )
 
 const (
@@ -556,11 +557,39 @@ func (m *monitorManager) warnUnresolved(r *http.Request, err error) {
 	m.log.WarnContext(r.Context(), "ui caller unresolved", "remote", r.RemoteAddr, "err", err.Error())
 }
 
-func (m *monitorManager) handleList(w http.ResponseWriter, _ *http.Request) {
+func (m *monitorManager) handleList(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	views := m.list()
 	m.mu.Unlock()
+	if m.authorize(r, roleEditor) != nil {
+		redactHeaderValues(views)
+	}
 	writeJSON(w, http.StatusOK, views)
+}
+
+// redactHeaderValues hides header values on the views about to be written.
+// definitionOf copies the entry, but its header map still aliases the stored one.
+func redactHeaderValues(views []monitorView) {
+	for i := range views {
+		views[i].HTTPHeaders = redactedHeaderMap(views[i].HTTPHeaders)
+		if views[i].Definition == nil {
+			continue
+		}
+		def := *views[i].Definition
+		def.HTTPHeaders = redactedHeaderMap(views[i].Definition.HTTPHeaders)
+		views[i].Definition = &def
+	}
+}
+
+func redactedHeaderMap(headers map[string]string) map[string]string {
+	if len(headers) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(headers))
+	for name := range headers {
+		out[name] = redactedHeaderValue
+	}
+	return out
 }
 
 func (m *monitorManager) handleCreate(w http.ResponseWriter, r *http.Request) {

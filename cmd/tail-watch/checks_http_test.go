@@ -337,6 +337,36 @@ func TestHTTPBodyExcerptRedactsHeaders(t *testing.T) {
 	}
 }
 
+func TestHTTPBodyExcerptRedactsStraddle(t *testing.T) {
+	t.Parallel()
+	const secret = "boundary-secret"
+	const pad = 295
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, strings.Repeat("x", pad)+r.Header.Get("X-Tail-Watch-Probe")+" tail")
+	}))
+	t.Cleanup(srv.Close)
+	chk := mustHTTP(t, "http:"+srv.URL+"/|not-in-body")
+	headers := []httpHeader{{Name: "X-Tail-Watch-Probe", Value: secret}}
+	_, err := chk.Run(context.Background(), new(fakeEnv), testTarget(httpHost(t, srv.URL), headers))
+	if err == nil || !strings.Contains(err.Error(), "body missing") {
+		t.Fatalf("error %v", err)
+	}
+	msg := err.Error()
+	if strings.Contains(msg, " tail") {
+		t.Fatalf("value did not straddle the excerpt: %s", msg)
+	}
+	if strings.Contains(msg, secret[:5]) {
+		t.Fatalf("error contains the value prefix %q: %s", secret[:5], msg)
+	}
+	for i := 0; i+5 <= len(secret); i++ {
+		part := secret[i : i+5]
+		if strings.Contains(msg, part) {
+			t.Fatalf("error contains %q: %s", part, msg)
+		}
+	}
+}
+
 func TestHTTPHeaderRejections(t *testing.T) {
 	t.Parallel()
 	const secret = "hdr-secret-value"
@@ -356,6 +386,11 @@ func TestHTTPHeaderRejections(t *testing.T) {
 			name: "empty", checks: httpCheck,
 			headers: map[string]string{"Accept": ""},
 			want:    []string{"Accept", "empty value"},
+		},
+		{
+			name: "placeholder", checks: httpCheck,
+			headers: map[string]string{"X-Tail-Watch-Probe": redactedHeaderValue},
+			want:    []string{"X-Tail-Watch-Probe", redactedHeaderValue, "placeholder"},
 		},
 		{
 			name: "invalid value", checks: httpCheck,
@@ -498,7 +533,7 @@ func assertHeaderRejected(t *testing.T, msg string, want []string, headers map[s
 		}
 	}
 	for _, value := range headers {
-		if value != "" && strings.Contains(msg, value) {
+		if value != "" && value != redactedHeaderValue && strings.Contains(msg, value) {
 			t.Fatalf("error contains the header value: %s", msg)
 		}
 	}

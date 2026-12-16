@@ -350,6 +350,12 @@ func httpHeaderProblem(name, value string, seen map[string]string) string {
 	if !httpguts.ValidHeaderFieldValue(value) {
 		return fmt.Sprintf("header %q has an invalid value", name)
 	}
+	if value == redactedHeaderValue {
+		return fmt.Sprintf(
+			"header %q has the placeholder value %q; enter the real value",
+			name, redactedHeaderValue,
+		)
+	}
 	canon := http.CanonicalHeaderKey(name)
 	if canon == "Host" && (strings.Contains(value, " ") || !httpguts.ValidHostHeader(value)) {
 		return fmt.Sprintf("header %q is not a valid host", name)

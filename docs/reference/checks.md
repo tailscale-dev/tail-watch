@@ -114,6 +114,12 @@ Behavior:
   never logged or placed in errors. In a body excerpt, configured header
   values are replaced by `[header]`. tail-watch has no secret source for
   check headers, so a check that needs credentials is not supported.
+  The credential denylist is a guard, not a guarantee: a credential in a
+  header whose name it misses, such as `X-Signature`, is accepted, so never
+  put a credential in `http_headers`. When `collector.authorization` is on,
+  `GET /api/v1/targets` shows header values only to editors; a viewer sees
+  `[redacted]`. The value `[redacted]` is refused, because it is what a
+  viewer sees in place of a value.
 
 ## `tsping`
 

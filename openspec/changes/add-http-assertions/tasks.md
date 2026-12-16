@@ -28,11 +28,15 @@
 - [x] 4.4 Tests in `config_test.go` and `checks_http_test.go`: each rejection rule, the value absent from every error, headers reach the server, `Host` override, headers absent from `Result.Check`
 - [x] 4.5 Redact configured header values in the `body missing` excerpt before truncation in `checks_http.go`; `TestHTTPBodyExcerptRedactsHeaders`
 - [x] 4.6 Require a valid host for a `Host` header (`httpguts.ValidHostHeader`) in `checks_http.go`; Host case in `TestHTTPHeaderRejections`
+- [x] 4.7 Test a header value that straddles the 300-byte excerpt boundary in `checks_http_test.go`
+- [x] 4.8 `docs/reference/checks.md`: the credential denylist is a guard, not a guarantee; viewers see redacted values
 
 ## 5. Monitor API
 
 - [x] 5.1 `http_headers` on `dynamicTarget` (`dynamic.go`) and `monitorView` (`monitor_api.go`), mapped both ways
 - [x] 5.2 Tests in `monitor_api_test.go`: create and list round trip, 422 on `http_headers` without the value, probe runs status, method and headers
+- [x] 5.3 Redact `http_headers` values to `[redacted]` for a non-editor caller when authorization is on, in `handleList` (`monitor_api.go`); test that a viewer sees names but not values and an editor sees both
+- [x] 5.4 Refuse the header value `[redacted]` in `httpHeaderProblem` (`checks_http.go`), so an editor who received a redacted list cannot save the placeholder; a caller with no role gets 403 from the list
 
 ## 6. Monitor UI
 

@@ -699,6 +699,158 @@ func TestMonitorHTTPHeaders(t *testing.T) {
 	}
 }
 
+const headerRoleConfig = `
+collector: {state_dir: /unused, ui: true}
+targets:
+  - name: yaml-web
+    addr: 10.0.0.2
+    http_headers: {X-Tail-Watch-Probe: demo-value}
+    checks: ["http:http://10.0.0.2/"]
+`
+
+func headerRoleEnv(t *testing.T, grant string) *apiEnv {
+	t.Helper()
+	e := newAPIEnvFrom(t, headerRoleConfig)
+	if grant != "" {
+		e.useIdentity(whoisCaller("alice@example.com", "phone", nil, grant))
+	}
+	body := `{"name":"web-admin","addr":"10.9.0.8",` +
+		`"http_headers":{"X-Tail-Watch-Probe":"demo-value"},"checks":["http:http://10.9.0.8/"]}`
+	status, resp := e.do(t, http.MethodPost, "/api/v1/targets", body, withHeader("X-Forwarded-For", "100.64.0.7"))
+	if status != http.StatusCreated {
+		t.Fatalf("create %d %s", status, resp)
+	}
+	return e
+}
+
+func listHeaderRole(t *testing.T, e *apiEnv) string {
+	t.Helper()
+	status, body := e.do(t, http.MethodGet, "/api/v1/targets", "", withHeader("X-Forwarded-For", "100.64.0.7"))
+	if status != http.StatusOK {
+		t.Fatalf("list %d %s", status, body)
+	}
+	return body
+}
+
+func assertHeaderRoleValues(t *testing.T, body, want string) {
+	t.Helper()
+	var views []monitorView
+	if err := json.Unmarshal([]byte(body), &views); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]monitorView{}
+	for _, v := range views {
+		got[v.Name] = v
+	}
+	for _, name := range []string{"yaml-web", "web-admin"} {
+		v, ok := got[name]
+		if !ok || v.HTTPHeaders["X-Tail-Watch-Probe"] != want {
+			t.Fatalf("%s headers %v", name, v.HTTPHeaders)
+		}
+	}
+	def := got["web-admin"].Definition
+	if def == nil || def.HTTPHeaders["X-Tail-Watch-Probe"] != want {
+		t.Fatalf("definition %+v", def)
+	}
+}
+
+func assertStoredHeaderValue(t *testing.T, e *apiEnv, value string) {
+	t.Helper()
+	stored, err := os.ReadFile(filepath.Join(e.dir, dynamicFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stored), value) || strings.Contains(string(stored), "[redacted]") {
+		t.Fatalf("targets.json = %s", stored)
+	}
+	e.mgr.mu.Lock()
+	defer e.mgr.mu.Unlock()
+	for _, ent := range e.mgr.entries {
+		if ent.Name != "web-admin" {
+			continue
+		}
+		if ent.HTTPHeaders["X-Tail-Watch-Probe"] != value {
+			t.Fatalf("entries headers %v", ent.HTTPHeaders)
+		}
+		return
+	}
+	t.Fatal("web-admin missing from entries")
+}
+
+func TestMonitorHTTPHeadersByRole(t *testing.T) {
+	t.Parallel()
+	const secret = "demo-value"
+	t.Run("viewer", func(t *testing.T) {
+		t.Parallel()
+		e := headerRoleEnv(t, `{"role":"editor"}`)
+		e.useIdentity(whoisCaller("alice@example.com", "phone", nil, `{"role":"viewer"}`))
+		body := listHeaderRole(t, e)
+		if !strings.Contains(body, "X-Tail-Watch-Probe") || !strings.Contains(body, "[redacted]") ||
+			strings.Contains(body, secret) {
+			t.Fatalf("viewer list %s", body)
+		}
+		assertHeaderRoleValues(t, body, "[redacted]")
+		assertStoredHeaderValue(t, e, secret)
+	})
+	t.Run("editor", func(t *testing.T) {
+		t.Parallel()
+		e := headerRoleEnv(t, `{"role":"editor"}`)
+		body := listHeaderRole(t, e)
+		if strings.Contains(body, "[redacted]") || !strings.Contains(body, secret) {
+			t.Fatalf("editor list %s", body)
+		}
+		assertHeaderRoleValues(t, body, secret)
+	})
+	t.Run("authorization off", func(t *testing.T) {
+		t.Parallel()
+		e := headerRoleEnv(t, "")
+		body := listHeaderRole(t, e)
+		if strings.Contains(body, "[redacted]") || !strings.Contains(body, secret) {
+			t.Fatalf("authorization off list %s", body)
+		}
+		assertHeaderRoleValues(t, body, secret)
+	})
+	t.Run("no role", func(t *testing.T) {
+		t.Parallel()
+		e := headerRoleEnv(t, `{"role":"editor"}`)
+		e.useIdentity(whoisCaller("alice@example.com", "phone", nil, `{"role":"owner"}`))
+		status, body := e.do(
+			t, http.MethodGet, "/api/v1/targets", "", withHeader("X-Forwarded-For", "100.64.0.7"),
+		)
+		if status != http.StatusForbidden || strings.Contains(body, secret) {
+			t.Fatalf("no role %d %s", status, body)
+		}
+	})
+}
+
+func TestMonitorHTTPHeadersRejectPlaceholder(t *testing.T) {
+	t.Parallel()
+	e := monitorHeaderEnv(t)
+	const secret = "demo-value"
+	body := `{"name":"web-admin","addr":"10.9.0.8",` +
+		`"http_headers":{"X-Tail-Watch-Probe":"` + secret + `"},"checks":["http:http://10.9.0.8/"]}`
+	if status, resp := e.do(t, http.MethodPost, "/api/v1/targets", body); status != http.StatusCreated {
+		t.Fatalf("create %d %s", status, resp)
+	}
+	before, err := os.ReadFile(filepath.Join(e.dir, dynamicFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := `{"name":"web-admin","addr":"10.9.0.8",` +
+		`"http_headers":{"X-Tail-Watch-Probe":"` + redactedHeaderValue + `"},"checks":["http:http://10.9.0.8/"]}`
+	status, resp := e.do(t, http.MethodPut, "/api/v1/targets/web-admin", put)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(resp, "http_headers:") {
+		t.Fatalf("placeholder %d %s", status, resp)
+	}
+	after, err := os.ReadFile(filepath.Join(e.dir, dynamicFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("targets.json = %s", after)
+	}
+}
+
 func TestMonitorHTTPHeadersRejectCookie(t *testing.T) {
 	t.Parallel()
 	e := monitorHeaderEnv(t)

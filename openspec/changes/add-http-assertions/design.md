@@ -135,9 +135,23 @@ Rules:
 - A target with `http_headers` and no `http:` check fails to load, so a setting is
   never silently ignored.
 - Error messages name the target and the header name, never the value.
-- Values are not secret, so the monitor view returns them and the UI edits them, like
-  `site` or `insecure_tls`. They are not sink secrets, so the CONTEXT.md rule on sink
+- Values are not secret, so the monitor view returns them to editors and the UI edits
+  them, like `site` or `insecure_tls`. They are not sink secrets, so the CONTEXT.md rule on sink
   secrets does not apply.
+- The denylist is a guard, not a guarantee: a credential in a header whose name it
+  misses (`X-Signature`, `X-Goog-Iap-Jwt-Assertion`) is accepted. As defense in depth,
+  `GET /api/v1/targets` returns header names with the value `[redacted]` to a caller
+  that is not an `editor` when `collector.authorization` is set. Only an editor can open
+  the edit form, so a viewer loses nothing it can use. `handleList` asks
+  `m.authorize(r, roleEditor)`, the same hook every other route uses, and redacts the
+  views it is about to write; `viewOf` and the stored definitions are unchanged. With
+  authorization off every caller is effectively an editor, so values are returned, as
+  for every other field.
+- That is a second `WhoIs` after `guardRead`'s. If it fails for an editor, the editor
+  gets `[redacted]`, and saving the edit form would store the placeholder. So the value
+  `[redacted]` is refused (422 in the API, a load error in YAML). Passing the resolved
+  role from `guardRead` through the request context would avoid the second lookup, but
+  it changes the guard plumbing for one field; the refusal also covers a stale list.
 
 The internal form is a slice of name and value pairs sorted by canonical name, so a
 copied `Target` does not share a map and the API output is stable. YAML and JSON use a

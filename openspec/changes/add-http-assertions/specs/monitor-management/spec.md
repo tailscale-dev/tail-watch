@@ -39,3 +39,29 @@ its status set, method and the definition's headers.
 - **WHEN** `POST /api/v1/targets` sends `http_headers: {Cookie: a=b}`
 - **THEN** the response is 422 with an error for field `http_headers` that does not
   contain `a=b`, and nothing is saved
+
+### Requirement: HTTP header values hidden from viewers
+
+When `collector.authorization` is set, `GET /api/v1/targets` SHALL return each
+`http_headers` name with the value `[redacted]`, in the monitor view and in its
+`definition`, to a caller whose role is not `editor`. An `editor`, and every caller when
+authorization is off, SHALL receive the values. A header value equal to `[redacted]`
+SHALL be refused, so the placeholder is never saved.
+
+#### Scenario: Viewer sees header names only
+
+- **WHEN** authorization is on and a caller with role `viewer` requests
+  `GET /api/v1/targets` for a monitor with `http_headers: {X-Tail-Watch-Probe: demo}`
+- **THEN** the response lists `X-Tail-Watch-Probe` with the value `[redacted]` and does
+  not contain `demo`
+
+#### Scenario: Editor sees header values
+
+- **WHEN** authorization is on and a caller with role `editor` requests the same list
+- **THEN** the response lists `X-Tail-Watch-Probe` with the value `demo`
+
+#### Scenario: Placeholder value refused
+
+- **WHEN** `PUT /api/v1/targets/web` sends `http_headers: {X-Tail-Watch-Probe: "[redacted]"}`
+- **THEN** the response is 422 with an error for field `http_headers`, and the stored
+  definition is unchanged
