@@ -433,6 +433,119 @@ func TestHTTPHostEquivalence(t *testing.T) {
 	}
 }
 
+func TestDNSConfig(t *testing.T) {
+	t.Parallel()
+	valid := "targets: [{name: nas, addr: 10.20.0.53, checks: ['dns:nas.corp.example|AAAA|fd00::50']}]"
+	cfg, err := parseConfig([]byte(valid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Targets[0].Checks[0].String(); got != "dns:nas.corp.example|AAAA|fd00::50" {
+		t.Fatalf("check %q", got)
+	}
+	loads := []string{
+		"targets: [{name: nas, addr: 10.20.0.53, checks: ['dns:nas.corp|A|10.0.0.5', 'dns:nas.corp|A|10.0.0.6']}]",
+		"targets: [{name: nas, addr: 10.0.0.53, network: local, checks: ['dns:nas.corp.example']}]",
+		"collector: {local_only: true}\ntargets: [{name: nas, addr: 10.0.0.53, checks: ['dns:nas.corp.example']}]",
+		"targets: [{name: magic, addr: 100.100.100.100, checks: ['dns:nas.corp.example']}]",
+		"targets: [{name: magic, addr: 'fd7a:115c:a1e0::53', checks: ['dns:nas.corp.example']}]",
+	}
+	for _, src := range loads {
+		if _, lerr := parseConfig([]byte(src)); lerr != nil {
+			t.Errorf("valid dns config failed: %v\n%s", lerr, src)
+		}
+	}
+	rejects := []struct {
+		name  string
+		src   string
+		wants []string
+	}{
+		{
+			name:  "empty",
+			src:   "targets: [{name: nas, addr: 10.20.0.53, checks: ['dns:']}]",
+			wants: []string{"targets[0].checks[0]", "nas", "dns:", "invalid DNS name"},
+		},
+		{
+			name:  "bad name",
+			src:   "targets: [{name: nas, addr: 10.20.0.53, checks: ['dns:bad name']}]",
+			wants: []string{"nas", "dns:bad name", "invalid DNS name"},
+		},
+		{
+			name:  "record type",
+			src:   "targets: [{name: nas, addr: 10.20.0.53, checks: ['dns:nas.corp|MX']}]",
+			wants: []string{"nas", "dns:nas.corp|MX", "invalid DNS record type"},
+		},
+		{
+			name:  "a wants ipv4",
+			src:   "targets: [{name: nas, addr: 10.20.0.53, checks: ['dns:nas.corp|A|fd00::50']}]",
+			wants: []string{"nas", "dns:nas.corp|A|fd00::50", "invalid DNS expected address"},
+		},
+		{
+			name:  "aaaa wants ipv6",
+			src:   "targets: [{name: nas, addr: 10.20.0.53, checks: ['dns:nas.corp|AAAA|10.0.0.5']}]",
+			wants: []string{"nas", "invalid DNS expected address"},
+		},
+		{
+			name:  "expect not an address",
+			src:   "targets: [{name: nas, addr: 10.20.0.53, checks: ['dns:nas.corp|A|nas']}]",
+			wants: []string{"nas", "dns:nas.corp|A|nas", "invalid DNS expected address"},
+		},
+		{
+			name: "duplicate",
+			src:  "targets: [{name: nas, addr: 10.20.0.53, checks: ['dns:nas.corp', 'dns:NAS.corp.|a']}]",
+			wants: []string{
+				`checks[1]: target nas: duplicate check "dns:NAS.corp.|a": it probes the same as "dns:nas.corp"`,
+			},
+		},
+		{
+			name: "resolver on local",
+			src:  "targets: [{name: magic, addr: 100.100.100.100, network: local, checks: ['dns:nas.corp.example']}]",
+			wants: []string{
+				"targets[0].checks[0]", "magic",
+				"dns on the Tailscale resolver address is not valid for network local",
+			},
+		},
+		{
+			name: "mapped resolver on local",
+			src:  "targets: [{name: magic, addr: '::ffff:100.100.100.100', network: local, checks: ['dns:nas.corp.example']}]",
+			wants: []string{
+				"magic", "dns on the Tailscale resolver address is not valid for network local",
+			},
+		},
+		{
+			name:  "ipv6 resolver on local",
+			src:   "targets: [{name: magic, addr: 'fd7a:115c:a1e0::53', network: local, checks: ['dns:nas.corp.example']}]",
+			wants: []string{"dns on the Tailscale resolver address is not valid for network local"},
+		},
+		{
+			name: "resolver in local-only",
+			src: `
+collector: {local_only: true}
+targets:
+  - {name: magic, addr: 100.100.100.100, checks: ['dns:nas.corp.example']}
+`,
+			wants: []string{
+				"targets[0].checks[0]", "magic",
+				"dns on the Tailscale resolver address is not valid in local-only mode",
+			},
+		},
+	}
+	for _, tt := range rejects {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, rerr := parseConfig([]byte(tt.src))
+			if rerr == nil {
+				t.Fatal("expected error")
+			}
+			for _, want := range tt.wants {
+				if !strings.Contains(rerr.Error(), want) {
+					t.Errorf("error %q missing %q", rerr, want)
+				}
+			}
+		})
+	}
+}
+
 func TestConfigPathAndMissingFile(t *testing.T) {
 	t.Setenv("TAIL_WATCH_CONFIG", "/a.yaml")
 	if got := resolveConfigPath("/b.yaml", os.Getenv("TAIL_WATCH_CONFIG")); got != "/b.yaml" {
@@ -1106,5 +1219,34 @@ collector:
 	if code := run([]string{"check-config", "--config", bad}, &stdout, &stderr); code != 1 ||
 		!strings.Contains(stderr.String(), "collector.authorization.capability") {
 		t.Fatalf("invalid: code %d\n%s%s", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestHTTPHeadersFromYAML(t *testing.T) {
+	t.Parallel()
+	cfg, err := parseConfig([]byte(`
+targets:
+  - name: nas
+    addr: 10.20.0.50
+    http_headers:
+      Host: admin.internal
+      Accept: text/html
+    checks: ["http:http://10.20.0.50/"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.Targets[0].HTTPHeaders
+	want := []httpHeader{
+		{Name: "Accept", Value: "text/html"},
+		{Name: "Host", Value: "admin.internal"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("%+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("header %d = %+v, want %+v", i, got[i], want[i])
+		}
 	}
 }

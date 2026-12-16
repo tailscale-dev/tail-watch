@@ -44,6 +44,10 @@ print to stderr and exit 1; log lines are JSON on stderr.
 | --- | --- | --- |
 | `no peer handles <addr>; check grants to tag:monitor` | No peer owns or routes the address for this collector: a missing grant, an unapproved or unaccepted route, or the wrong address | Add the grant from `tag:monitor` and approve the route. See [ACLs](acls.md) and [Remote subnets](remote-subnets.md). tail-watch logs it once per target, again only if the grant returns and is lost |
 | TCP check ends with `i/o timeout` | The grant does not allow that port, so packets are dropped | Add `tcp:<port>` to the grant |
+| A `dns:` check ends in `timeout` while `icmp` to the same resolver passes | The grant lacks `udp:53`, so the query is dropped | Add `udp:53` and `tcp:53` to the grant |
+| `DNS NXDOMAIN for <name> (<type>)` | That resolver has no such name | Confirm the name. See [Checks](../reference/checks.md) |
+| `DNS SERVFAIL for <name> (<type>)` | The resolver, or an upstream it asked, failed the lookup. tailscaled also answers this for an unknown name in the tailnet's MagicDNS domain, and for a split-DNS name when the collector node does not accept tailnet DNS | Check that resolver and the upstream it forwards to. For tailscaled, turn on `--accept-dns` (`TS_ACCEPT_DNS=true`). See [Checks](../reference/checks.md) |
+| `DNS <type> for <name> is ...; want ...` | The name resolved, and none of the addresses is the one the check requires | Update the record or the expected address |
 
 ## A sink did not get an event
 

@@ -182,6 +182,7 @@ func TestImplicitIncidentSurvivesFailedDiscovery(t *testing.T) {
 		NodeID:           42,
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		Interval:         0,
 		Timeout:          0,
 		FailThreshold:    0,
@@ -293,7 +294,7 @@ func TestRestoredImplicitIncidentClosesWhenRemoved(t *testing.T) {
 		Dynamic: false,
 		Name:    "nyc-router", Addr: "100.64.0.9", Site: "nyc", Severity: SeverityPage, Implicit: true,
 		StableID: tailcfg.StableNodeID("nSTABLE1"), NodeID: 42, Parent: "", InsecureTLS: false, Interval: 0,
-		Timeout: 0, FailThreshold: 0, RecoverThreshold: 0, FlapLimit: 0, FlapWindow: 0,
+		Timeout: 0, FailThreshold: 0, RecoverThreshold: 0, FlapLimit: 0, FlapWindow: 0, HTTPHeaders: nil,
 		Network: NetworkTailnet, Checks: nil, Route: "",
 	}
 	seedOpenIncident(t, dir, tr)

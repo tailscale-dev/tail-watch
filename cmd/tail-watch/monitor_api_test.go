@@ -652,6 +652,274 @@ func checkProbeResults(t *testing.T, body string, want []wantProbeResult) {
 	}
 }
 
+func monitorHeaderEnv(t *testing.T) *apiEnv {
+	t.Helper()
+	return newAPIEnvFrom(t, `
+collector: {state_dir: /unused, ui: true}
+targets:
+  - {name: nyc-router, addr: 10.0.0.1, checks: [icmp]}
+  - name: nyc-nas
+    addr: 10.0.0.2
+    http_headers: {Accept: text/html}
+    checks: ["http:http://10.0.0.2/"]
+`)
+}
+
+func TestMonitorHTTPHeaders(t *testing.T) {
+	t.Parallel()
+	e := monitorHeaderEnv(t)
+	const secret = "probe-secret-demo"
+	body := `{"name":"web-admin","addr":"10.9.0.8","site":"lab",` +
+		`"http_headers":{"X-Tail-Watch-Probe":"` + secret + `","Accept":"text/html"},` +
+		`"checks":["http:http://10.9.0.8/"]}`
+	if status, resp := e.do(t, http.MethodPost, "/api/v1/validate", body); status != http.StatusOK {
+		t.Fatalf("validate %d %s", status, resp)
+	}
+	if status, resp := e.do(t, http.MethodPost, "/api/v1/targets", body); status != http.StatusCreated {
+		t.Fatalf("create %d %s", status, resp)
+	}
+	got := e.list(t)
+	ui := got["web-admin"]
+	if ui.HTTPHeaders["X-Tail-Watch-Probe"] != secret || ui.HTTPHeaders["Accept"] != "text/html" {
+		t.Fatalf("view headers %v", ui.HTTPHeaders)
+	}
+	if ui.Definition == nil || ui.Definition.HTTPHeaders["X-Tail-Watch-Probe"] != secret {
+		t.Fatalf("definition %+v", ui.Definition)
+	}
+	yamlView := got["nyc-nas"]
+	if yamlView.HTTPHeaders["Accept"] != "text/html" {
+		t.Fatalf("yaml headers %v", yamlView.HTTPHeaders)
+	}
+	stored, err := os.ReadFile(filepath.Join(e.dir, dynamicFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stored), "X-Tail-Watch-Probe") || !strings.Contains(string(stored), secret) {
+		t.Fatalf("targets.json = %s", stored)
+	}
+}
+
+const headerRoleConfig = `
+collector: {state_dir: /unused, ui: true}
+targets:
+  - name: yaml-web
+    addr: 10.0.0.2
+    http_headers: {X-Tail-Watch-Probe: demo-value}
+    checks: ["http:http://10.0.0.2/"]
+`
+
+func headerRoleEnv(t *testing.T, grant string) *apiEnv {
+	t.Helper()
+	e := newAPIEnvFrom(t, headerRoleConfig)
+	if grant != "" {
+		e.useIdentity(whoisCaller("alice@example.com", "phone", nil, grant))
+	}
+	body := `{"name":"web-admin","addr":"10.9.0.8",` +
+		`"http_headers":{"X-Tail-Watch-Probe":"demo-value"},"checks":["http:http://10.9.0.8/"]}`
+	status, resp := e.do(t, http.MethodPost, "/api/v1/targets", body, withHeader("X-Forwarded-For", "100.64.0.7"))
+	if status != http.StatusCreated {
+		t.Fatalf("create %d %s", status, resp)
+	}
+	return e
+}
+
+func listHeaderRole(t *testing.T, e *apiEnv) string {
+	t.Helper()
+	status, body := e.do(t, http.MethodGet, "/api/v1/targets", "", withHeader("X-Forwarded-For", "100.64.0.7"))
+	if status != http.StatusOK {
+		t.Fatalf("list %d %s", status, body)
+	}
+	return body
+}
+
+func assertHeaderRoleValues(t *testing.T, body, want string) {
+	t.Helper()
+	var views []monitorView
+	if err := json.Unmarshal([]byte(body), &views); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]monitorView{}
+	for _, v := range views {
+		got[v.Name] = v
+	}
+	for _, name := range []string{"yaml-web", "web-admin"} {
+		v, ok := got[name]
+		if !ok || v.HTTPHeaders["X-Tail-Watch-Probe"] != want {
+			t.Fatalf("%s headers %v", name, v.HTTPHeaders)
+		}
+	}
+	def := got["web-admin"].Definition
+	if def == nil || def.HTTPHeaders["X-Tail-Watch-Probe"] != want {
+		t.Fatalf("definition %+v", def)
+	}
+}
+
+func assertStoredHeaderValue(t *testing.T, e *apiEnv, value string) {
+	t.Helper()
+	stored, err := os.ReadFile(filepath.Join(e.dir, dynamicFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stored), value) || strings.Contains(string(stored), "[redacted]") {
+		t.Fatalf("targets.json = %s", stored)
+	}
+	e.mgr.mu.Lock()
+	defer e.mgr.mu.Unlock()
+	for _, ent := range e.mgr.entries {
+		if ent.Name != "web-admin" {
+			continue
+		}
+		if ent.HTTPHeaders["X-Tail-Watch-Probe"] != value {
+			t.Fatalf("entries headers %v", ent.HTTPHeaders)
+		}
+		return
+	}
+	t.Fatal("web-admin missing from entries")
+}
+
+func TestMonitorHTTPHeadersByRole(t *testing.T) {
+	t.Parallel()
+	const secret = "demo-value"
+	t.Run("viewer", func(t *testing.T) {
+		t.Parallel()
+		e := headerRoleEnv(t, `{"role":"editor"}`)
+		e.useIdentity(whoisCaller("alice@example.com", "phone", nil, `{"role":"viewer"}`))
+		body := listHeaderRole(t, e)
+		if !strings.Contains(body, "X-Tail-Watch-Probe") || !strings.Contains(body, "[redacted]") ||
+			strings.Contains(body, secret) {
+			t.Fatalf("viewer list %s", body)
+		}
+		assertHeaderRoleValues(t, body, "[redacted]")
+		assertStoredHeaderValue(t, e, secret)
+	})
+	t.Run("editor", func(t *testing.T) {
+		t.Parallel()
+		e := headerRoleEnv(t, `{"role":"editor"}`)
+		body := listHeaderRole(t, e)
+		if strings.Contains(body, "[redacted]") || !strings.Contains(body, secret) {
+			t.Fatalf("editor list %s", body)
+		}
+		assertHeaderRoleValues(t, body, secret)
+	})
+	t.Run("second lookup fails", func(t *testing.T) {
+		t.Parallel()
+		e := headerRoleEnv(t, `{"role":"editor"}`)
+		e.mgr.authorize = func(_ *http.Request, need role) error {
+			if need == roleViewer {
+				return nil
+			}
+			return errNoIdentity
+		}
+		body := listHeaderRole(t, e)
+		if strings.Contains(body, secret) {
+			t.Fatalf("second lookup list %s", body)
+		}
+		assertHeaderRoleValues(t, body, "[redacted]")
+		assertStoredHeaderValue(t, e, secret)
+	})
+	t.Run("authorization off", func(t *testing.T) {
+		t.Parallel()
+		e := headerRoleEnv(t, "")
+		body := listHeaderRole(t, e)
+		if strings.Contains(body, "[redacted]") || !strings.Contains(body, secret) {
+			t.Fatalf("authorization off list %s", body)
+		}
+		assertHeaderRoleValues(t, body, secret)
+	})
+	t.Run("no role", func(t *testing.T) {
+		t.Parallel()
+		e := headerRoleEnv(t, `{"role":"editor"}`)
+		e.useIdentity(whoisCaller("alice@example.com", "phone", nil, `{"role":"owner"}`))
+		status, body := e.do(
+			t, http.MethodGet, "/api/v1/targets", "", withHeader("X-Forwarded-For", "100.64.0.7"),
+		)
+		if status != http.StatusForbidden || strings.Contains(body, secret) {
+			t.Fatalf("no role %d %s", status, body)
+		}
+	})
+}
+
+func TestMonitorHTTPHeadersRejectPlaceholder(t *testing.T) {
+	t.Parallel()
+	e := monitorHeaderEnv(t)
+	const secret = "demo-value"
+	body := `{"name":"web-admin","addr":"10.9.0.8",` +
+		`"http_headers":{"X-Tail-Watch-Probe":"` + secret + `"},"checks":["http:http://10.9.0.8/"]}`
+	if status, resp := e.do(t, http.MethodPost, "/api/v1/targets", body); status != http.StatusCreated {
+		t.Fatalf("create %d %s", status, resp)
+	}
+	before, err := os.ReadFile(filepath.Join(e.dir, dynamicFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := `{"name":"web-admin","addr":"10.9.0.8",` +
+		`"http_headers":{"X-Tail-Watch-Probe":"` + redactedHeaderValue + `"},"checks":["http:http://10.9.0.8/"]}`
+	status, resp := e.do(t, http.MethodPut, "/api/v1/targets/web-admin", put)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(resp, "http_headers:") {
+		t.Fatalf("placeholder %d %s", status, resp)
+	}
+	after, err := os.ReadFile(filepath.Join(e.dir, dynamicFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("targets.json = %s", after)
+	}
+}
+
+func TestMonitorHTTPHeadersRejectCookie(t *testing.T) {
+	t.Parallel()
+	e := monitorHeaderEnv(t)
+	const secret = "probe-secret-demo"
+	cookie := `{"name":"cookie-nas","addr":"10.9.0.7","checks":["http:http://10.9.0.7/"],` +
+		`"http_headers":{"Cookie":"` + secret + `"}}`
+	status, resp := e.do(t, http.MethodPost, "/api/v1/targets", cookie)
+	if status != http.StatusUnprocessableEntity || strings.Contains(resp, secret) {
+		t.Fatalf("cookie %d %s", status, resp)
+	}
+	var cookieResp struct {
+		Errors []string `json:"errors"`
+	}
+	if err := json.Unmarshal([]byte(resp), &cookieResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(cookieResp.Errors) == 0 || !strings.HasPrefix(cookieResp.Errors[0], "http_headers: ") {
+		t.Fatalf("cookie errors %v", cookieResp.Errors)
+	}
+	if len(e.list(t)) != 2 {
+		t.Fatalf("cookie create changed the list: %v", e.list(t))
+	}
+}
+
+func TestMonitorHTTPHeadersProbe(t *testing.T) {
+	t.Parallel()
+	e := monitorHeaderEnv(t)
+	const secret = "probe-secret-demo"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && r.Header.Get("X-Tail-Watch-Probe") == secret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	probeBody := fmt.Sprintf(
+		`{"name":"web-probe","addr":"127.0.0.1","http_headers":{"X-Tail-Watch-Probe":%q},`+
+			`"checks":["http:status=401 method=HEAD http://127.0.0.1:%d/"]}`,
+		secret, port,
+	)
+	status, resp := e.do(t, http.MethodPost, "/api/v1/probe", probeBody)
+	if status != http.StatusOK || strings.Contains(resp, secret) {
+		t.Fatalf("probe %d %s", status, resp)
+	}
+	checkProbeResults(t, resp, []wantProbeResult{{
+		check: fmt.Sprintf("http:status=401 method=HEAD http://127.0.0.1:%d/", port),
+		ok:    true,
+		err:   "",
+	}})
+}
+
 func TestMonitorProbeGuard(t *testing.T) {
 	t.Parallel()
 	e := newAPIEnv(t)

@@ -96,6 +96,7 @@ type Target struct {
 	Route            string
 	Parent           string
 	InsecureTLS      bool
+	HTTPHeaders      []httpHeader
 	Interval         time.Duration
 	Timeout          time.Duration
 	FailThreshold    int
@@ -212,6 +213,8 @@ type rawTarget struct {
 	FlapWindow       yamlDuration `yaml:"flap_window"`
 	Network          string       `yaml:"network"`
 	Checks           []string     `yaml:"checks"`
+
+	HTTPHeaders map[string]string `yaml:"http_headers"`
 }
 
 // yamlDuration parses Go duration strings. A decode problem is stored
@@ -454,6 +457,7 @@ func resolveTarget(
 		Site:             rt.Site,
 		Parent:           rt.Parent,
 		InsecureTLS:      rt.InsecureTLS,
+		HTTPHeaders:      nil,
 		Interval:         rules.base.Interval,
 		Timeout:          rules.base.Timeout,
 		FailThreshold:    rules.base.FailThreshold,
@@ -535,6 +539,9 @@ func resolveTarget(
 	}
 
 	ok := resolveChecks(errs, loc, rt.Checks, &t, rules.localOnly)
+	headers, herrs := httpHeadersForTarget(loc, targetLabel(t), rt.HTTPHeaders, rt.Checks)
+	*errs = append(*errs, herrs...)
+	t.HTTPHeaders = headers
 	return t, ok
 }
 
@@ -644,6 +651,7 @@ func validateCheckForTarget(
 			fmt.Errorf("%s.checks[%d]: target %s: %s", loc, j, targetLabel(*t), msg),
 		)
 	}
+	validateDNSResolverTarget(errs, loc, j, c, t, localOnly)
 	if h, isHTTP := c.(httpCheck); isHTTP && t.Addr != "" && !sameHost(t.Addr, h.host) {
 		*errs = append(
 			*errs,
@@ -672,6 +680,17 @@ func validateCheckForTarget(
 			)
 		}
 	}
+}
+
+func validateDNSResolverTarget(errs *[]error, loc string, j int, c check, t *Target, localOnly bool) {
+	if c.Kind() != checkDNS || !isTailscaleResolver(t.Addr) || (t.Network != NetworkLocal && !localOnly) {
+		return
+	}
+	msg := "dns on the Tailscale resolver address is not valid for network local"
+	if localOnly {
+		msg = "dns on the Tailscale resolver address is not valid in local-only mode"
+	}
+	*errs = append(*errs, fmt.Errorf("%s.checks[%d]: target %s: %s", loc, j, targetLabel(*t), msg))
 }
 
 func applyDur(errs *[]error, loc string, v yamlDuration, dst *time.Duration) {

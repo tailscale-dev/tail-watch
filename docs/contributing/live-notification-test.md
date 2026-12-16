@@ -116,12 +116,21 @@ default `queue: memory` loses events still waiting in the group window.
 To bring up only the tailnet side, without any scenario, use `scripts/live-stack.sh up`.
 It mints ephemeral keys from the pulumi env, starts the collector's tailscale node, the
 four fixture nodes and the LAN router, approves the LAN route, and prints each node's
-address. It also starts two helpers that the test itself does not use:
+address. It also starts helpers that the test itself does not use:
 
 - `fx-tls`: nginx on port 8443 in `fx-http`'s namespace, so it has that node's address.
   Its self-signed certificate expires in `TS_FX_TLS_DAYS` days (default 10), so a target
   needs `insecure_tls: true`, and a `tls:` window longer than the certificate fails.
-  Stop the container to fail the handshake instead.
+  Stop the container to fail the handshake instead. `/admin` returns 302,
+  `/private` returns 401, and `/needs-header` returns 200 `header-ok` only when
+  `X-Tail-Watch-Probe` is `demo` (403 otherwise). The demo target `web-admin`
+  checks those paths.
+- `fx-dns`: a UDP DNS responder on port 53 in `lan-router`'s namespace, so
+  `10.10.53.1` answers `nas.corp.test`. The policy needs `udp:53` to
+  `10.10.53.0/24` (the snippet has it). `up` writes
+  `$TAIL_WATCH_LIVE_DIR/dns/zone.txt` (under `$TMPDIR` when that variable is
+  unset). The responder reads the file again on each query: change `10.10.53.20`,
+  or delete the `A` line, and the next lookup follows.
 - `receiver`: a webhook and heartbeat receiver on `127.0.0.1:9200` in the collector's
   namespace. It appends every request to `/tmp/events.log`.
 

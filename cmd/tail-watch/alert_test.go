@@ -1145,6 +1145,7 @@ func alertTarget(name string, checks ...string) *Target {
 		Site:             "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		Checks:           nil,
 		Implicit:         false,
 		StableID:         "",

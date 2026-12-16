@@ -95,14 +95,18 @@ Steps:
    | TCP port | the port |
    | TLS certificate | the port, optional expiry window, and optional severity |
    | Node key expiry | optional expiry window and optional severity |
-   | HTTP request | scheme, optional port, path, and optional text the body must contain |
+   | DNS lookup | the name, `A` or `AAAA` (default `A`), and an optional expected address. The Address field is the resolver |
+   | HTTP request | scheme, optional port, path, optional expected status, method, and optional text the body must contain |
 
    An HTTP check always uses the Address as its host, so there is no host
-   field and it follows any change you make to the Address. **Remove** drops a
+   field and it follows any change you make to the Address. Leave expected
+   status empty to accept any status from 200 through 399. **Remove** drops a
    row. The rows become the check strings of the [checks reference](../reference/checks.md);
    you never type that syntax. A check in a stored monitor that no row can
    express, for example a hand-edited `targets.json` entry, appears as a
-   **Custom** row holding the raw string, and is saved unchanged.
+   **Custom** row holding the raw string, and is saved unchanged. A stored
+   `dns:` check whose record type is not upper-case `A` or `AAAA` is one of
+   those rows.
 3. Click **Check** to run each check once without saving. The result lists
    every check as `ok` with its latency or `failed` with its error.
 

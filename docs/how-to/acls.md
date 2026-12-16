@@ -32,7 +32,7 @@ Steps:
        {
          "src": ["tag:monitor"],
          "dst": ["10.20.0.0/16"],
-         "ip": ["icmp:*", "tcp:22", "tcp:445", "tcp:443", "tcp:5001"]
+         "ip": ["icmp:*", "tcp:22", "tcp:445", "tcp:443", "tcp:5001", "udp:53", "tcp:53"]
        }
      ]
    }
@@ -40,7 +40,8 @@ Steps:
 
    Replace `tag:router`, `tag:server` and `10.20.0.0/16` with your own tags
    and subnets. Each `tcp:<port>` in a target's checks needs a matching
-   entry, and `icmp:*` covers `icmp` checks.
+   entry, and `icmp:*` covers `icmp` checks. A `dns:` check needs `udp:53`
+   and `tcp:53` to its resolver.
 
 3. If a notification receiver is a node on your tailnet, grant the collector
    access to it. Sinks use the host's ordinary routing table, so the

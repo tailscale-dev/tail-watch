@@ -2,7 +2,7 @@ const POLL_MS = 5000;
 const REACHABILITY = ["icmp", "tsping"];
 const PREVIEW_MS = 300;
 const FIELDS = [
-  "name", "addr", "site", "parent", "network", "insecure_tls", "checks",
+  "name", "addr", "site", "parent", "network", "insecure_tls", "http_headers", "checks",
   "interval", "timeout", "fail_threshold", "recover_threshold", "flap_limit", "flap_window",
 ];
 const INT_FIELDS = new Set(["fail_threshold", "recover_threshold", "flap_limit"]);
@@ -425,7 +425,11 @@ function updateRouteHint() {
 // --- check conversion: pure, no DOM; ui_checks_test.go runs this block ---
 
 function blankCheck(type) {
-  return { type, scheme: "http", port: "", path: "/", text: "", raw: "", window: "", severity: "" };
+  return {
+    type, scheme: "http", port: "", path: "/", text: "", raw: "", window: "", severity: "",
+    status: "", method: "GET",
+    name: "", rrtype: "A", expect: "",
+  };
 }
 
 function bracketed(addr) {
@@ -458,11 +462,23 @@ function checkToString(row, addr) {
       if (window === "") return "key-expiry";
       return `key-expiry:${window}${row.severity === "" ? "" : `|${row.severity}`}`;
     }
+    case "dns": {
+      const name = row.name.trim();
+      const rrtype = (row.rrtype || "A").trim();
+      const expect = (row.expect || "").trim();
+      let out = `dns:${name}`;
+      if (rrtype === "AAAA" || expect !== "") out += `|${rrtype}`;
+      if (expect !== "") out += `|${expect}`;
+      return out;
+    }
     case "http": {
       const port = row.port.trim();
       const path = row.path.trim().startsWith("/") ? row.path.trim() : `/${row.path.trim()}`;
       const text = row.text === "" ? "" : `|${row.text}`;
-      return `http:${row.scheme}://${bracketed(addr)}${port === "" ? "" : `:${port}`}${path}${text}`;
+      const status = (row.status ?? "").trim();
+      const method = row.method === "HEAD" ? "method=HEAD " : "";
+      const expected = status === "" ? "" : `status=${status} `;
+      return `http:${expected}${method}${row.scheme}://${bracketed(addr)}${port === "" ? "" : `:${port}`}${path}${text}`;
     }
     default:
       return row.raw.trim();
@@ -480,14 +496,58 @@ function checkFromString(s, addr) {
   if (tls) return { ...blankCheck("tls"), port: tls[1], window: tls[2] ?? "", severity: tls[3] ?? "" };
   const keyExpiry = /^key-expiry(?::(\d+[dh])(?:\|(warn|page))?)?$/.exec(s);
   if (keyExpiry) return { ...blankCheck("key-expiry"), window: keyExpiry[1] ?? "", severity: keyExpiry[2] ?? "" };
-  const http = /^http:(https?):\/\/(\[[^\]/?#|]+\]|[^/:?#|[\]]+)(?::(\d+))?(\/[^#|]*)?(?:\|([\s\S]*))?$/.exec(s);
-  if (http && normalHost(http[2]) === normalHost(addr)) {
-    return { ...blankCheck("http"), scheme: http[1], port: http[3] ?? "", path: http[4] ?? "", text: http[5] ?? "" };
+  const dns = /^dns:([^|]+)(?:\|(AAAA)(?:\|([^|]+))?|\|(A)\|([^|]+))?$/.exec(s);
+  if (dns) {
+    return {
+      ...blankCheck("dns"),
+      name: dns[1],
+      rrtype: dns[2] || dns[4] || "A",
+      expect: dns[3] || dns[5] || "",
+    };
+  }
+  const http = /^http:(?:status=([0-9x,]+) )?(?:method=(HEAD) )?(https?):\/\/(\[[^\]/?#|]+\]|[^/:?#|[\]]+)(?::(\d+))?(\/[^#|]*)?(?:\|([\s\S]*))?$/.exec(s);
+  if (http && normalHost(http[4]) === normalHost(addr)) {
+    return {
+      ...blankCheck("http"),
+      status: http[1] ?? "",
+      method: http[2] ?? "GET",
+      scheme: http[3],
+      port: http[5] ?? "",
+      path: http[6] ?? "",
+      text: http[7] ?? "",
+    };
   }
   return { ...blankCheck("custom"), raw: s };
 }
 
 // --- end check conversion ---
+
+// --- http headers: pure, no DOM; ui_checks_test.go runs this block ---
+
+function headersToText(obj) {
+  if (!obj) return "";
+  return Object.keys(obj).sort().map((name) => `${name}: ${obj[name]}`).join("\n");
+}
+
+function headersFromText(text) {
+  const pairs = [];
+  const seen = new Set();
+  const lines = String(text ?? "").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() === "") continue;
+    const cut = lines[i].indexOf(":");
+    if (cut < 0) return { headers: null, error: `line ${i + 1} has no ':'` };
+    const name = lines[i].slice(0, cut).trim();
+    if (name === "") return { headers: null, error: `line ${i + 1} has an empty header name` };
+    const key = name.toLowerCase();
+    if (seen.has(key)) return { headers: null, error: `line ${i + 1} repeats header ${name}` };
+    seen.add(key);
+    pairs.push([name, lines[i].slice(cut + 1).trim()]);
+  }
+  return { headers: Object.fromEntries(pairs), error: "" };
+}
+
+// --- end http headers ---
 
 // --- route form: pure, no DOM; ui_routes_test.go runs this block ---
 
@@ -687,6 +747,7 @@ const CHECK_TYPE_LABELS = [
   ["tcp", "TCP port"],
   ["tls", "TLS certificate"],
   ["key-expiry", "Node key expiry"],
+  ["dns", "DNS lookup"],
   ["http", "HTTP request"],
 ];
 
@@ -739,6 +800,22 @@ function checkRowEl(row, i) {
       checkInput(row, i, "check-window", "expiry window", "window", { placeholder: "7d", title: "Fail when the node key expires within this many days (d) or hours (h)" }),
       severity,
     );
+  } else if (row.type === "dns") {
+    const rrtype = el("select", { class: "check-rrtype", "aria-label": `Check ${i + 1} record type` },
+      el("option", { value: "A", text: "A" }),
+      el("option", { value: "AAAA", text: "AAAA" }));
+    rrtype.value = row.rrtype || "A";
+    rrtype.addEventListener("change", () => {
+      row.rrtype = rrtype.value;
+    });
+    box.append(
+      checkInput(row, i, "check-name", "name", "name", {
+        placeholder: "nas.corp.example",
+        title: "The address field is the resolver. 100.100.100.100 asks tailscaled.",
+      }),
+      rrtype,
+      checkInput(row, i, "check-expect", "expected address", "expect", { placeholder: "expected address (optional)" }),
+    );
   } else if (row.type === "http") {
     const scheme = el("select", { class: "check-scheme", "aria-label": `Check ${i + 1} scheme` },
       el("option", { value: "http", text: "http" }), el("option", { value: "https", text: "https" }));
@@ -746,10 +823,19 @@ function checkRowEl(row, i) {
     scheme.addEventListener("change", () => {
       row.scheme = scheme.value;
     });
+    const method = el("select", { class: "check-method", "aria-label": `Check ${i + 1} method` },
+      el("option", { value: "GET", text: "GET" }),
+      el("option", { value: "HEAD", text: "HEAD" }));
+    method.value = row.method || "GET";
+    method.addEventListener("change", () => {
+      row.method = method.value;
+    });
     box.append(
       scheme,
       checkInput(row, i, "check-port", "port", "port", { inputmode: "numeric", placeholder: "port" }),
       checkInput(row, i, "check-path", "path", "path", { placeholder: "/" }),
+      checkInput(row, i, "check-status", "expected status", "status", { placeholder: "2xx,302", title: "Leave empty to accept any status from 200 through 399" }),
+      method,
       checkInput(row, i, "check-text", "must contain", "text", { placeholder: "must contain (optional)" }),
     );
   } else if (row.type === "custom") {
@@ -801,6 +887,7 @@ function openEditor(m) {
     if (name === "parent" || name === "checks") continue;
     const input = control(name);
     if (name === "insecure_tls") input.checked = Boolean(def.insecure_tls);
+    else if (name === "http_headers") input.value = headersToText(def.http_headers);
     else input.value = def[name] === undefined ? "" : String(def[name]);
   }
   app.checks = (def.checks ?? []).map((c) => checkFromString(c, def.addr ?? ""));
@@ -821,6 +908,9 @@ function collect() {
     const input = control(name);
     if (name === "insecure_tls") {
       if (input.checked) def.insecure_tls = true;
+    } else if (name === "http_headers") {
+      const parsed = headersFromText(input.value);
+      if (parsed.headers && Object.keys(parsed.headers).length > 0) def.http_headers = parsed.headers;
     } else if (name === "checks") {
       const addr = control("addr").value;
       def.checks = app.checks.map((row) => checkToString(row, addr));
@@ -860,9 +950,17 @@ async function persist(def) {
 
 // submit probes the definition first. All checks passing saves at once; a
 // failing check asks for confirmation; a failed probe saves nothing.
+function rejectHeaders() {
+  const parsed = headersFromText(control("http_headers").value);
+  if (!parsed.error) return false;
+  showErrors([`http_headers: ${parsed.error}`]);
+  return true;
+}
+
 async function submit(event) {
   event.preventDefault();
   clearErrors();
+  if (rejectHeaders()) return;
   const def = collect();
   const save = $("#save");
   save.disabled = true;
@@ -927,6 +1025,7 @@ async function confirmProbeSave() {
 
 async function check() {
   clearErrors();
+  if (rejectHeaders()) return;
   const res = await api("POST", "/api/v1/probe", collect()).catch(() => null);
   if (!res) {
     showErrors(["Could not reach the collector."]);

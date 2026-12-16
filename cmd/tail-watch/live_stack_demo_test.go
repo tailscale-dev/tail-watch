@@ -21,7 +21,7 @@ func TestLiveStackDemoConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	placeholders := []string{"@LAN_IP@", "@HTTP_IP@", "@TCP_IP@"}
+	placeholders := []string{"@LAN_IP@", "@HTTP_IP@", "@TCP_IP@", "@LAN_FQDN@"}
 	var pairs []string
 	for i, p := range placeholders {
 		if !strings.Contains(string(script), "s/"+p+"/") {

@@ -76,6 +76,7 @@ func teamsSampleEvents() teamsSamples {
 		Implicit:         true,
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		Interval:         0,
 		Timeout:          0,
 		FailThreshold:    0,

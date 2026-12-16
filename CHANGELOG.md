@@ -11,6 +11,18 @@
   `POST /api/v1/silences`. A monitor that is still down when the silence ends
   pages then, and `since` stays at the original failure. See
   [Silence a monitor](docs/how-to/silence-a-monitor.md).
+- An `http:` check can expect a status set (`status=401`, `status=2xx,302`)
+  and send `HEAD`. A target's `http_headers` adds non-secret request headers
+  to every `http:` check on it. With `collector.authorization` on, viewers
+  see header names with the value `[redacted]`. A failed body text check on
+  a target with `http_headers` reports no body excerpt, since the server may
+  echo a header value. Redirects are still not followed. See
+  [Checks](docs/reference/checks.md).
+- `dns:<name>[|<type>[|<expect>]]` looks a name up at the target, which is the
+  resolver (`A` or `AAAA`, default `A`). An expected address must be one of the
+  answers. `100.100.100.100` or `fd7a:115c:a1e0::53` asks tailscaled, including
+  split DNS when the node accepts tailnet DNS. The monitor UI has a DNS lookup
+  row. See [Checks](docs/reference/checks.md).
 - A `pagerduty` sink opens a PagerDuty alert through the Events API v2 on
   `target.down` and resolves it on `target.recovered`, with `dedup_key`
   `<target>/<check>`. The integration key comes from `routing_key_env`,

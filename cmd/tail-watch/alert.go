@@ -312,6 +312,7 @@ func copyTarget(t *Target) Target {
 	}
 	out := *t
 	out.Checks = slices.Clone(t.Checks)
+	out.HTTPHeaders = slices.Clone(t.HTTPHeaders)
 	return out
 }
 
