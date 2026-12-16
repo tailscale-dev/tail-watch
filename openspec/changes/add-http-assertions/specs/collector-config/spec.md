@@ -2,12 +2,12 @@
 
 ### Requirement: Check syntax
 
-Each entry in a target's `checks` list SHALL be one of: `icmp`; `tcp:<port>`;
-`tls:<port>` optionally followed by `|<window>` and then `|<severity>`;
-`http:[<options> ]<url>` optionally followed by `|<text>`, the body text; `tsping`; or
-`key-expiry` optionally followed by `:<window>` and then `|<severity>`. The loader
-SHALL reject any other form, including a `tls:` value that is not `tls:<port>` or a
-`key-expiry:` value with no valid window.
+Each entry in a target's `checks` list SHALL be one of: `icmp`; `tsping`;
+`tcp:<port>`; `tls:<port>[|<window>[|<severity>]]`; `http:[<options> ]<url>[|<text>]`
+where `<text>` must appear in the response body; `key-expiry[:<window>[|<severity>]]`;
+or `dns:<name>[|<type>[|<expect>]]`. The config loader SHALL reject any other form,
+including a `tls:` value that is not `tls:<port>` or a `key-expiry:` value with no
+valid window.
 
 #### Scenario: HTTP check with body match
 
@@ -29,6 +29,11 @@ SHALL reject any other form, including a `tls:` value that is not `tls:<port>` o
 
 - **WHEN** a target lists `tls:10.20.0.50:443`
 - **THEN** loading fails with an error naming the target and the check
+
+#### Scenario: DNS check
+
+- **WHEN** a target lists `dns:nas.corp.example|AAAA|fd00::50`
+- **THEN** the target loads and the check string is `dns:nas.corp.example|AAAA|fd00::50`
 
 ## ADDED Requirements
 

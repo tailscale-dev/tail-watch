@@ -651,6 +651,7 @@ func validateCheckForTarget(
 			fmt.Errorf("%s.checks[%d]: target %s: %s", loc, j, targetLabel(*t), msg),
 		)
 	}
+	validateDNSResolverTarget(errs, loc, j, c, t, localOnly)
 	if h, isHTTP := c.(httpCheck); isHTTP && t.Addr != "" && !sameHost(t.Addr, h.host) {
 		*errs = append(
 			*errs,
@@ -679,6 +680,17 @@ func validateCheckForTarget(
 			)
 		}
 	}
+}
+
+func validateDNSResolverTarget(errs *[]error, loc string, j int, c check, t *Target, localOnly bool) {
+	if c.Kind() != checkDNS || !isTailscaleResolver(t.Addr) || (t.Network != NetworkLocal && !localOnly) {
+		return
+	}
+	msg := "dns on the Tailscale resolver address is not valid for network local"
+	if localOnly {
+		msg = "dns on the Tailscale resolver address is not valid in local-only mode"
+	}
+	*errs = append(*errs, fmt.Errorf("%s.checks[%d]: target %s: %s", loc, j, targetLabel(*t), msg))
 }
 
 func applyDur(errs *[]error, loc string, v yamlDuration, dst *time.Duration) {

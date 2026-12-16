@@ -62,6 +62,7 @@ const (
 	errHTTP    errClass = "http"
 	errTLS     errClass = "tls"
 	errNoPeer  errClass = "no_peer"
+	errDNS     errClass = "dns"
 	errOther   errClass = "other"
 )
 
@@ -98,6 +99,7 @@ type classifyInput struct {
 	local         bool
 	tsping        bool
 	keyExpiry     bool
+	tsResolverDNS bool
 	errClass      errClass
 	nodeTarget    bool
 	handlerKnown  bool
@@ -410,11 +412,12 @@ func (c *classifier) nodeForTarget(name string) (tailcfg.NodeID, bool) {
 
 func (c *classifier) baseInput(res Result) classifyInput {
 	in := classifyInput{
-		local:      res.Target.Network == NetworkLocal,
-		tsping:     res.Kind == checkTSPing,
-		keyExpiry:  res.Kind == checkKeyExpiry,
-		errClass:   classifyErr(res.Err),
-		nodeTarget: c.isNodeTarget(res.Target),
+		local:         res.Target.Network == NetworkLocal,
+		tsping:        res.Kind == checkTSPing,
+		keyExpiry:     res.Kind == checkKeyExpiry,
+		tsResolverDNS: res.Kind == checkDNS && isTailscaleResolver(res.Target.Addr),
+		errClass:      classifyErr(res.Err),
+		nodeTarget:    c.isNodeTarget(res.Target),
 
 		handlerKnown:  false,
 		handlerOnline: "",
@@ -710,7 +713,7 @@ func (c *classifier) writePath(target string, path pathInfo) {
 }
 
 func needsTunnel(in classifyInput) bool {
-	if in.local || in.tsping || in.keyExpiry || !in.handlerKnown {
+	if in.local || in.tsping || in.keyExpiry || in.tsResolverDNS || !in.handlerKnown {
 		return false
 	}
 	if offline, ok := in.handlerOnline.Get(); ok && !offline {
@@ -721,7 +724,7 @@ func needsTunnel(in classifyInput) bool {
 }
 
 func needsICMP(in classifyInput) bool {
-	if in.tsping || in.keyExpiry || answeredByError(in.errClass) {
+	if in.tsping || in.keyExpiry || in.tsResolverDNS || answeredByError(in.errClass) {
 		return false
 	}
 	if !in.local {
@@ -742,7 +745,7 @@ func needsICMP(in classifyInput) bool {
 
 func answeredByError(class errClass) bool {
 	switch class {
-	case errRefused, errHTTP, errTLS:
+	case errRefused, errHTTP, errTLS, errDNS:
 		return true
 	case errNone, errTimeout, errNoPeer, errOther:
 		return false
@@ -751,6 +754,9 @@ func answeredByError(class errClass) bool {
 }
 
 func decideLayer(in classifyInput) layer {
+	if in.tsResolverDNS {
+		return layerService
+	}
 	if in.keyExpiry {
 		if in.errClass == errNoPeer {
 			return layerUnrouted
@@ -815,6 +821,9 @@ func classifyErr(err error) errClass {
 	}
 	if _, ok := errors.AsType[*keyNoPeerError](err); ok {
 		return errNoPeer
+	}
+	if _, ok := errors.AsType[*dnsAnswerError](err); ok {
+		return errDNS
 	}
 	return errOther
 }

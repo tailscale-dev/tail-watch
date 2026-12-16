@@ -414,6 +414,7 @@ function blankCheck(type) {
   return {
     type, scheme: "http", port: "", path: "/", text: "", raw: "", window: "", severity: "",
     status: "", method: "GET",
+    name: "", rrtype: "A", expect: "",
   };
 }
 
@@ -447,6 +448,15 @@ function checkToString(row, addr) {
       if (window === "") return "key-expiry";
       return `key-expiry:${window}${row.severity === "" ? "" : `|${row.severity}`}`;
     }
+    case "dns": {
+      const name = row.name.trim();
+      const rrtype = (row.rrtype || "A").trim();
+      const expect = (row.expect || "").trim();
+      let out = `dns:${name}`;
+      if (rrtype === "AAAA" || expect !== "") out += `|${rrtype}`;
+      if (expect !== "") out += `|${expect}`;
+      return out;
+    }
     case "http": {
       const port = row.port.trim();
       const path = row.path.trim().startsWith("/") ? row.path.trim() : `/${row.path.trim()}`;
@@ -472,6 +482,15 @@ function checkFromString(s, addr) {
   if (tls) return { ...blankCheck("tls"), port: tls[1], window: tls[2] ?? "", severity: tls[3] ?? "" };
   const keyExpiry = /^key-expiry(?::(\d+[dh])(?:\|(warn|page))?)?$/.exec(s);
   if (keyExpiry) return { ...blankCheck("key-expiry"), window: keyExpiry[1] ?? "", severity: keyExpiry[2] ?? "" };
+  const dns = /^dns:([^|]+)(?:\|(AAAA)(?:\|([^|]+))?|\|(A)\|([^|]+))?$/.exec(s);
+  if (dns) {
+    return {
+      ...blankCheck("dns"),
+      name: dns[1],
+      rrtype: dns[2] || dns[4] || "A",
+      expect: dns[3] || dns[5] || "",
+    };
+  }
   const http = /^http:(?:status=([0-9x,]+) )?(?:method=(HEAD) )?(https?):\/\/(\[[^\]/?#|]+\]|[^/:?#|[\]]+)(?::(\d+))?(\/[^#|]*)?(?:\|([\s\S]*))?$/.exec(s);
   if (http && normalHost(http[4]) === normalHost(addr)) {
     return {
@@ -695,6 +714,7 @@ const CHECK_TYPE_LABELS = [
   ["tcp", "TCP port"],
   ["tls", "TLS certificate"],
   ["key-expiry", "Node key expiry"],
+  ["dns", "DNS lookup"],
   ["http", "HTTP request"],
 ];
 
@@ -746,6 +766,22 @@ function checkRowEl(row, i) {
     box.append(
       checkInput(row, i, "check-window", "expiry window", "window", { placeholder: "7d", title: "Fail when the node key expires within this many days (d) or hours (h)" }),
       severity,
+    );
+  } else if (row.type === "dns") {
+    const rrtype = el("select", { class: "check-rrtype", "aria-label": `Check ${i + 1} record type` },
+      el("option", { value: "A", text: "A" }),
+      el("option", { value: "AAAA", text: "AAAA" }));
+    rrtype.value = row.rrtype || "A";
+    rrtype.addEventListener("change", () => {
+      row.rrtype = rrtype.value;
+    });
+    box.append(
+      checkInput(row, i, "check-name", "name", "name", {
+        placeholder: "nas.corp.example",
+        title: "The address field is the resolver. 100.100.100.100 asks tailscaled.",
+      }),
+      rrtype,
+      checkInput(row, i, "check-expect", "expected address", "expect", { placeholder: "expected address (optional)" }),
     );
   } else if (row.type === "http") {
     const scheme = el("select", { class: "check-scheme", "aria-label": `Check ${i + 1} scheme` },

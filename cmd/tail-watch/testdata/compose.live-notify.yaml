@@ -7,6 +7,7 @@
 #   fx-http    http    an nc responder on 8080 serving "tail-watch-ok", stopped with /tmp/down
 #   lan-router icmp    subnet router for 10.10.53.0/24, answering 10.10.53.1
 #   fx-tls     tls     nginx on 8443 in fx-http's namespace, stopped to fail
+#   fx-dns     dns     a UDP responder bound to 10.10.53.1:53 in lan-router's namespace; edit its zone file
 #   receiver           a webhook and heartbeat receiver on 127.0.0.1:9200 beside the collector
 #
 # Required: TS_FX_PREFIX, TS_KEY_ICMP, TS_KEY_TSPING, TS_KEY_TCP, TS_KEY_HTTP,
@@ -136,6 +137,20 @@ services:
     volumes:
       - peer-run:/var/run/tailscale:ro
       - ${TAIL_WATCH_PEER_CONFIG_FILE:-/dev/null}:/etc/tail-watch/tail-watch.yaml:ro
+
+  # A DNS responder for dns: checks, in lan-router's network namespace. It
+  # binds 10.10.53.1:53 so replies come from the address the client queried,
+  # and answers from the zone file scripts/live-stack.sh writes. The file is
+  # re-read on each query. The mounts default to /dev/null so other compose
+  # parses keep working. No TestLive* test starts this service.
+  fx-dns:
+    image: tailscale/tailscale:v1.106.4
+    network_mode: service:lan-router
+    depends_on: [lan-router]
+    entrypoint: [/dns-fixture, -listen, "10.10.53.1:53", -zone, /zone/zone.txt]
+    volumes:
+      - ${DNS_FIXTURE_BIN:-/dev/null}:/dns-fixture:ro
+      - ${TS_FX_DNS_DIR:-/dev/null}:/zone:ro
 
   # A TLS endpoint for tls: checks, in fx-http's network namespace so it shares that
   # node's tailnet address. scripts/live-stack.sh writes a self-signed certificate

@@ -259,8 +259,10 @@ input[readonly] { color: var(--muted); background: var(--surface-2); }
 .check-row.invalid { border-color: var(--down); }
 .check-row select, .check-row input { width: auto; }
 .check-row .check-type { min-width: 11em; }
-.check-row .check-port, .check-row .check-window, .check-row .check-method { width: 6em; }
+.check-row .check-port, .check-row .check-window, .check-row .check-method,
+.check-row .check-rrtype { width: 6em; }
 .check-row .check-status { width: 8em; }
+.check-row .check-name, .check-row .check-expect { flex: 1 1 12em; }
 .check-row .check-path { flex: 1 1 10em; }
 .check-row .check-text, .check-row .check-raw { flex: 1 1 14em; }
 .check-row .check-remove { margin-left: auto; }

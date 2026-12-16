@@ -1,5 +1,6 @@
-# The demo config scripts/live-stack.sh up writes, with @LAN_IP@, @HTTP_IP@ and
-# @TCP_IP@ replaced by the fixtures' Tailscale addresses. Every target starts UP.
+# The demo config scripts/live-stack.sh up writes, with @LAN_IP@, @HTTP_IP@,
+# @TCP_IP@ and @LAN_FQDN@ replaced by the fixtures' Tailscale addresses and the
+# LAN router's MagicDNS name. Every target starts UP.
 # Edit the written copy freely, then run scripts/live-stack.sh collector to
 # restart tail-watch on it. TestLiveStackDemoConfig keeps this file loading and
 # using every check kind.
@@ -31,6 +32,16 @@ targets:
     site: nyc
     parent: nyc-router
     checks: [icmp]
+
+  - name: nyc-dns
+    addr: 10.10.53.1
+    site: nyc
+    checks: ["dns:nas.corp.test|A|10.10.53.20"]
+
+  - name: magicdns
+    addr: 100.100.100.100
+    site: lab
+    checks: ["dns:@LAN_FQDN@|A|@LAN_IP@"]
 
   - name: web
     addr: "@HTTP_IP@"

@@ -51,12 +51,12 @@ submitted, with an IPv6 address in brackets.
 
 ### Requirement: Check rows on submit
 
-On submit the form SHALL send each row, in order and without dropping any, as the
-existing check string (`icmp`, `tsping`, `tcp:<port>`,
-`tls:<port>[|<window>[|<severity>]]`, `key-expiry[:<window>[|<severity>]]`,
+On submit the form SHALL send each row, in order and without dropping any, as its
+check string (`icmp`, `tsping`, `tcp:<port>`, `tls:<port>[|<window>[|<severity>]]`,
+`key-expiry[:<window>[|<severity>]]`, `dns:<name>[|<type>[|<expect>]]`,
 `http:[status=<set> ][method=HEAD ]<url>[|<text>]`). The form SHALL NOT reject an empty
-list itself: the server's validation SHALL decide. A server error that carries a row
-index SHALL be shown on that row, and one without an index SHALL be shown with the list.
+list; the server's validation SHALL decide. A server error with a row index SHALL be
+shown on that row, and one without on the list.
 
 #### Scenario: Empty checks fail, then a check succeeds
 
