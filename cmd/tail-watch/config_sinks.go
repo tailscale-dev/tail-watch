@@ -346,9 +346,7 @@ func resolveSinkTypeKeys(fail func(key, format string, args ...any), rs rawSink)
 		if rs.MentionOnPage != "" {
 			fail("mention_on_page", "mention_on_page is only valid for a slack sink")
 		}
-		if rs.StatusURL != "" {
-			fail("status_url", "status_url is only valid for a slack sink")
-		}
+		rejectSetKeys(fail, rs.Type, []presentKey{{key: "status_url", set: rs.StatusURL != ""}})
 	case sinkPagerDuty:
 		rejectSetKeys(fail, rs.Type, []presentKey{
 			{key: "url_env", set: rs.URLEnv != ""},
