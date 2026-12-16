@@ -497,8 +497,8 @@ function headersToText(obj) {
 }
 
 function headersFromText(text) {
-  const headers = {};
-  const seen = {};
+  const pairs = [];
+  const seen = new Set();
   const lines = String(text ?? "").split("\n");
   for (let i = 0; i < lines.length; i++) {
     if (lines[i].trim() === "") continue;
@@ -507,11 +507,11 @@ function headersFromText(text) {
     const name = lines[i].slice(0, cut).trim();
     if (name === "") return { headers: null, error: `line ${i + 1} has an empty header name` };
     const key = name.toLowerCase();
-    if (seen[key]) return { headers: null, error: `line ${i + 1} repeats header ${name}` };
-    seen[key] = true;
-    headers[name] = lines[i].slice(cut + 1).trim();
+    if (seen.has(key)) return { headers: null, error: `line ${i + 1} repeats header ${name}` };
+    seen.add(key);
+    pairs.push([name, lines[i].slice(cut + 1).trim()]);
   }
-  return { headers, error: "" };
+  return { headers: Object.fromEntries(pairs), error: "" };
 }
 
 // --- end http headers ---

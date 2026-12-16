@@ -247,6 +247,7 @@ const cases = [
   headersFromText("\n: value"),
   headersFromText("  \n"),
   headersFromText("Accept: text/html\naccept: other"),
+  headersFromText("Constructor: demo\n__proto__: x"),
 ];
 console.log(JSON.stringify(cases));
 `)
@@ -262,6 +263,7 @@ console.log(JSON.stringify(cases));
 		map[string]any{"headers": nil, "error": "line 2 has an empty header name"},
 		map[string]any{"headers": map[string]any{}, "error": ""},
 		map[string]any{"headers": nil, "error": "line 2 repeats header accept"},
+		map[string]any{"headers": map[string]any{"Constructor": "demo", "__proto__": "x"}, "error": ""},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %#v\nwant %#v", got, want)

@@ -275,15 +275,30 @@ func (c httpCheck) Run(ctx context.Context, env netEnv, t *Target) (Result, erro
 		return res, err
 	}
 	if !strings.Contains(string(body), c.text) {
-		excerpt := body
-		if len(excerpt) > httpExcerpt {
-			excerpt = excerpt[:httpExcerpt]
-		}
-		err = &httpBodyError{text: c.text, excerpt: string(excerpt)}
+		err = &httpBodyError{text: c.text, excerpt: bodyExcerpt(body, t)}
 		res.Err = err
 		return res, err
 	}
 	return res, nil
+}
+
+// bodyExcerpt redacts configured header values on the full body, then keeps
+// the first httpExcerpt bytes. Redacting after the cut would leave the prefix
+// of a value that straddles the boundary.
+func bodyExcerpt(body []byte, t *Target) string {
+	s := string(body)
+	if t != nil {
+		for _, h := range t.HTTPHeaders {
+			if h.Value == "" {
+				continue
+			}
+			s = strings.ReplaceAll(s, h.Value, "[header]")
+		}
+	}
+	if len(s) > httpExcerpt {
+		s = s[:httpExcerpt]
+	}
+	return s
 }
 
 func applyHTTPHeaders(req *http.Request, t *Target) {
@@ -336,6 +351,9 @@ func httpHeaderProblem(name, value string, seen map[string]string) string {
 		return fmt.Sprintf("header %q has an invalid value", name)
 	}
 	canon := http.CanonicalHeaderKey(name)
+	if canon == "Host" && (strings.Contains(value, " ") || !httpguts.ValidHostHeader(value)) {
+		return fmt.Sprintf("header %q is not a valid host", name)
+	}
 	if prev, ok := seen[canon]; ok {
 		return fmt.Sprintf("header %q duplicates %q", name, prev)
 	}

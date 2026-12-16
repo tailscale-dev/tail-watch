@@ -318,6 +318,25 @@ func TestHTTPHeadersSent(t *testing.T) {
 	}
 }
 
+func TestHTTPBodyExcerptRedactsHeaders(t *testing.T) {
+	t.Parallel()
+	const secret = "probe-secret-echo"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "echo "+r.Header.Get("X-Tail-Watch-Probe")+" tail")
+	}))
+	t.Cleanup(srv.Close)
+	chk := mustHTTP(t, "http:"+srv.URL+"/|not-in-body")
+	headers := []httpHeader{{Name: "X-Tail-Watch-Probe", Value: secret}}
+	_, err := chk.Run(context.Background(), new(fakeEnv), testTarget(httpHost(t, srv.URL), headers))
+	if err == nil {
+		t.Fatal("expected body mismatch")
+	}
+	if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "[header]") {
+		t.Fatalf("error %s", err)
+	}
+}
+
 func TestHTTPHeaderRejections(t *testing.T) {
 	t.Parallel()
 	const secret = "hdr-secret-value"
@@ -342,6 +361,11 @@ func TestHTTPHeaderRejections(t *testing.T) {
 			name: "invalid value", checks: httpCheck,
 			headers: map[string]string{"Accept": secret + "\nbad"},
 			want:    []string{"Accept", "invalid value"},
+		},
+		{
+			name: "host", checks: httpCheck,
+			headers: map[string]string{"Host": "admin internal"},
+			want:    []string{"Host", "valid host"},
 		},
 		{
 			name: "duplicate", checks: httpCheck,

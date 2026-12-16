@@ -126,6 +126,12 @@ Rules:
   the Host header: the connection still goes to the URL host, which must still be the
   target's `addr`, and TLS still verifies the URL host. That serves a virtual host on a
   shared proxy without weakening "the URL addresses the target".
+- A `Host` value must also pass `httpguts.ValidHostHeader`: Go rewrites an invalid
+  Host when it writes the request, so the check would reach another virtual host.
+- A server can echo a request header into its body. Before a body excerpt goes into a
+  `body missing` error, every configured header value in it is replaced with
+  `[header]`, on the whole body before truncation, so no value or prefix of one
+  reaches the error.
 - A target with `http_headers` and no `http:` check fails to load, so a setting is
   never silently ignored.
 - Error messages name the target and the header name, never the value.
@@ -140,8 +146,8 @@ map.
 ### D5. UI
 
 The HTTP row gains "Expected status" (text, blank means the default 200 to 399) and
-"Method" (`GET` or `HEAD`). `checkToString` writes `status=<set> ` and then
-`method=HEAD ` before the URL when set; `GET` writes nothing. `checkFromString` reads a
+"Method" (`GET` or `HEAD`). `checkToString` writes `status=<set>` and then
+`method=HEAD`, each followed by a space, before the URL when set; `GET` writes nothing. `checkFromString` reads a
 typed HTTP row only from the canonical order with single spaces and only `method=HEAD`;
 any other options string (`method=GET`, reversed order, unknown options) becomes a
 Custom row sent unchanged, which the existing rule already provides. Every existing

@@ -63,8 +63,9 @@ None.
 - **Code:** a new `cmd/tail-watch/checks_http.go` (options parse, status set, header
   validation, the HTTP check), a one-line `http:` branch in `checks.go`, `config.go`
   (`http_headers`), `dynamic.go` and `monitor_api.go` (the field), and `ui/app.js`,
-  `ui/index.html` (row fields, headers field). `classify.go` is unchanged: a wrong status
-  is still an `*httpStatusError` and a `service`-layer failure.
+  `ui/index.html` (row fields, headers field). Classification logic in `classify.go`
+  is unchanged (it only gains `HTTPHeaders: nil` in two `Target` literals): a wrong
+  status is still an `*httpStatusError` and a `service`-layer failure.
 - **Tests:** a compatibility table proving every existing form parses as before, option
   and header tables, `httptest` runs for status sets, `HEAD` and headers, config and API
   tests, `ui_checks_test.go` round trips, and Playwright tests.

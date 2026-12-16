@@ -103,14 +103,16 @@ Behavior:
   for every `http:` check on that target.
 - `http_headers` on the target is added to every `http:` check on it. The
   target must have an `http:` check. `Host` sets the request host; the
-  connection still uses the URL's address. A header name is rejected when
+  connection still uses the URL's address. A `Host` value must be a valid
+  host. A header name is rejected when
   its lowercase form contains `auth`, `cookie`, `token`, `secret`, `passw`,
   `key`, `session` or `credential` (so `X-Monkey` is rejected because it
   contains `key`), when the value is empty, when its canonical name
   duplicates another header, or when it is a framing header
   (`Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`,
   `Proxy-Connection`, `TE`, `Trailer`, `Upgrade`, `Expect`). Values are
-  never logged or placed in errors. tail-watch has no secret source for
+  never logged or placed in errors. In a body excerpt, configured header
+  values are replaced by `[header]`. tail-watch has no secret source for
   check headers, so a check that needs credentials is not supported.
 
 ## `tsping`

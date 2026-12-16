@@ -126,13 +126,19 @@ check string, log line, error, metric label or event payload.
   and lists `http:http://10.20.0.50/`
 - **THEN** the request connects to `10.20.0.50` with Host header `admin.internal`
 
+#### Scenario: Echoed header value redacted
+
+- **WHEN** the server echoes a configured header value in its body and the body text
+  check fails
+- **THEN** the error's body excerpt shows `[header]` in place of the value
+
 ### Requirement: HTTP header restrictions
 
-Loading SHALL reject an `http_headers` entry whose name is not a valid header name,
-whose value is empty or invalid, whose name matches another entry ignoring case, whose
-lowercase name contains `auth`, `cookie`, `token`, `secret`, `passw`, `key`, `session` or
-`credential`, or that is `Content-Length`, `Transfer-Encoding`, `Connection`,
-`Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Upgrade` or `Expect`. It SHALL
+Loading SHALL reject an `http_headers` entry with an invalid name, an empty or invalid
+value, a `Host` value that is not a valid host, a name equal to another ignoring case, a
+lowercase name containing `auth`, `cookie`, `token`, `secret`, `passw`, `key`, `session`
+or `credential`, or a name of `Content-Length`, `Transfer-Encoding`, `Connection`,
+`Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Upgrade` or `Expect`, and SHALL
 reject `http_headers` on a target with no `http:` check.
 
 #### Scenario: Credential header rejected
@@ -140,6 +146,12 @@ reject `http_headers` on a target with no `http:` check.
 - **WHEN** a target sets `http_headers: {Authorization: Bearer abc}`
 - **THEN** loading fails with an error naming the target and `Authorization` and not
   containing `Bearer abc`
+
+#### Scenario: Invalid Host value rejected
+
+- **WHEN** a target sets `http_headers: {Host: admin internal}`
+- **THEN** loading fails with an error naming the target and `Host` and not containing
+  `admin internal`
 
 #### Scenario: Headers without an HTTP check
 

@@ -26,6 +26,8 @@
 - [x] 4.2 `httpCheck.Run` sends `t.HTTPHeaders`; `Host` sets `req.Host`
 - [x] 4.3 `exhaustruct`: add `HTTPHeaders: nil` to every `Target` literal (`classify.go`, `learn.go`, `incidents.go`, tests); deep-copy in `copyTarget`
 - [x] 4.4 Tests in `config_test.go` and `checks_http_test.go`: each rejection rule, the value absent from every error, headers reach the server, `Host` override, headers absent from `Result.Check`
+- [x] 4.5 Redact configured header values in the `body missing` excerpt before truncation in `checks_http.go`; `TestHTTPBodyExcerptRedactsHeaders`
+- [x] 4.6 Require a valid host for a `Host` header (`httpguts.ValidHostHeader`) in `checks_http.go`; Host case in `TestHTTPHeaderRejections`
 
 ## 5. Monitor API
 
@@ -39,6 +41,7 @@
 - [x] 6.3 HTTP headers textarea in `ui/index.html`; `headersToText` and `headersFromText` in a pure block of `ui/app.js`; field error display
 - [x] 6.4 `ui_checks_test.go` (or a new pure-block test): header text parse and format, malformed line
 - [x] 6.5 Playwright in `ui_browser_test.go`: build a row with status and HEAD and see the sent string; edit round trip; headers round trip; HEAD with text error on its row; malformed header line
+- [x] 6.6 `headersFromText` tracks names in a `Set` and builds the result with `Object.fromEntries` in `ui/app.js`; `Constructor`/`__proto__` case in `TestUIHTTPHeadersText`
 
 ## 7. Docs and live stack
 
