@@ -102,7 +102,7 @@ Behavior:
   excerpt is withheld, because the server may echo a header value:
   `body missing "<text>" (excerpt withheld: target sends http_headers)`.
   On a target with `http_headers`, an error raised after the request was
-  sent (for example a malformed `Location`) is reported as
+  sent (for example a malformed `Location` or chunked trailer) is reported as
   `response error withheld: target sends http_headers`.
 - Opens a new connection for every run, ignores `HTTP_PROXY` and related
   environment variables, and verifies TLS certificates.

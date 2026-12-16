@@ -322,6 +322,7 @@ func (c httpCheck) Run(ctx context.Context, env netEnv, t *Target) (Result, erro
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, httpBodyLimit))
 	if err != nil {
+		err = hide(err)
 		res.Err = err
 		return res, err
 	}
@@ -415,7 +416,7 @@ func httpHeaderProblem(name, value string, seen map[string]string) string {
 }
 
 func validHTTPHost(value string) bool {
-	if strings.Contains(value, " ") || !httpguts.ValidHostHeader(value) {
+	if strings.HasSuffix(value, ":") || strings.Contains(value, " ") || !httpguts.ValidHostHeader(value) {
 		return false
 	}
 	u, err := url.Parse("http://" + value)

@@ -450,6 +450,38 @@ func TestHTTPResponseErrorWithheld(t *testing.T) {
 			t.Fatalf("unwrap %v", err)
 		}
 	})
+	t.Run("malformed trailer", func(t *testing.T) {
+		t.Parallel()
+		assertChunkedTrailerWithheld(t, headers, secret, withheld)
+	})
+}
+
+func assertChunkedTrailerWithheld(t *testing.T, headers []httpHeader, secret, withheld string) {
+	t.Helper()
+	trailer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			return
+		}
+		conn, bufrw, herr := hj.Hijack()
+		if herr != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = io.WriteString(bufrw, "HTTP/1.1 200 OK\r\n"+
+			"Transfer-Encoding: chunked\r\n\r\n"+
+			"5\r\nhello\r\n0\r\n"+
+			"bad trailer "+r.Header.Get("X-Tail-Watch-Probe")+"\r\n\r\n")
+		_ = bufrw.Flush()
+	}))
+	t.Cleanup(trailer.Close)
+	bodyCheck := mustHTTP(t, "http:"+trailer.URL+"/|hello")
+	_, err := bodyCheck.Run(
+		context.Background(), new(fakeEnv), testTarget(httpHost(t, trailer.URL), headers),
+	)
+	if err == nil || err.Error() != withheld || strings.Contains(err.Error(), secret) {
+		t.Fatalf("error %v", err)
+	}
 }
 
 func TestHTTPHeaderHostAccepted(t *testing.T) {
@@ -534,6 +566,16 @@ func TestHTTPHeaderRejections(t *testing.T) {
 			want:    []string{"Host", "valid host"},
 		},
 		{
+			name: "host empty port", checks: httpCheck,
+			headers: map[string]string{"Host": "admin.internal:"},
+			want:    []string{"Host", "valid host"},
+		},
+		{
+			name: "host empty v6 port", checks: httpCheck,
+			headers: map[string]string{"Host": "[fd00::1]:"},
+			want:    []string{"Host", "valid host"},
+		},
+		{
 			name: "blank value", checks: httpCheck,
 			headers: map[string]string{"Accept": "   "},
 			want:    []string{"Accept", "empty value"},
@@ -542,6 +584,26 @@ func TestHTTPHeaderRejections(t *testing.T) {
 			name: "leading space", checks: httpCheck,
 			headers: map[string]string{"Accept": " demo"},
 			want:    []string{"Accept", "leading or trailing whitespace"},
+		},
+		{
+			name: "trailing space", checks: httpCheck,
+			headers: map[string]string{"Accept": "demo "},
+			want:    []string{"Accept", "leading or trailing whitespace"},
+		},
+		{
+			name: "leading tab", checks: httpCheck,
+			headers: map[string]string{"Accept": "\tdemo"},
+			want:    []string{"Accept", "leading or trailing whitespace"},
+		},
+		{
+			name: "trailing tab", checks: httpCheck,
+			headers: map[string]string{"Accept": "demo\t"},
+			want:    []string{"Accept", "leading or trailing whitespace"},
+		},
+		{
+			name: "tabs only", checks: httpCheck,
+			headers: map[string]string{"Accept": "\t\t"},
+			want:    []string{"Accept", "empty value"},
 		},
 		{
 			name: "padded placeholder", checks: httpCheck,

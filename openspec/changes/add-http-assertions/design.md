@@ -140,14 +140,16 @@ Rules:
   each fix made the matcher more complex. Withholding is correct by construction.
 - Other errors can quote the response too: Go's client parses `Location` before
   `CheckRedirect` and quotes it when it does not parse, and malformed status and header
-  lines are quoted the same way. On a target with `http_headers`, an error from
-  `client.Do` after the request headers were written (`httptrace` `WroteHeaders`) reads
+  lines are quoted the same way, and so is a malformed chunked trailer when the body is
+  read. On a target with `http_headers`, an error from `client.Do` or from reading the
+  body after the request headers were written (`httptrace` `WroteHeaders`) reads
   `response error withheld: target sends http_headers` and wraps the original, so
   timeout and layer classification still see it. An earlier error (dial, TLS) cannot
   carry an echoed value and is kept.
 - A value with leading or trailing spaces or tabs is rejected rather than trimmed: Go's
   header writer trims it, so `" [redacted] "` would send the placeholder and `"   "` an
-  empty value. A `Host` value must parse as `host[:port]` with a port from 1 to 65535;
+  empty value. A `Host` value must parse as `host[:port]` with a port from 1 to 65535,
+  and a trailing `:` with no port is rejected;
   `httpguts.ValidHostHeader` alone checks only bytes.
 - A target with `http_headers` and no `http:` check fails to load, so a setting is
   never silently ignored.

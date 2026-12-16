@@ -36,6 +36,7 @@
 - [x] 4.12 Withhold the body excerpt for a target with `http_headers` and delete the substring redaction; tests for a header target (no body bytes) and a header-less target (300-byte excerpt kept)
 - [x] 4.13 On a target with `http_headers`, withhold an error raised after the request headers were written (`httptrace`), keeping the wrapped cause for classification; malformed-`Location` and timeout tests
 - [x] 4.14 Reject header values with surrounding whitespace and `Host` values that do not parse as `host[:port]`; test the `3xx`, `4xx` and `5xx` status classes
+- [x] 4.15 Withhold body-read errors on header targets too (malformed chunked trailer test); reject a `Host` with an empty port; trailing-space and tab rejection rows
 
 ## 5. Monitor API
 
