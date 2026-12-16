@@ -247,9 +247,12 @@ func transitionOfSnapshot(s alertSnapshot) Transition {
 
 // applyLocked maps one transition (or reconciled snapshot) onto the incident
 // book and reports whether anything changed. Sequences at or below the
-// target's reconciled sequence are stale and ignored. A down, escalation or
-// flap sent normally, rather than withheld, drops the target from withheld
-// so a later silence release does not send that event again.
+// target's reconciled sequence are stale and ignored. It loads the route
+// table once and passes that table to withholdLocked and escalateLocked, so
+// a route edit between the two cannot change whether a silence withholds
+// the escalation. A down, escalation or flap sent normally, rather than
+// withheld, drops the target from withheld so a later silence release does
+// not send that event again.
 func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 	name := tr.Target.Name
 	if tr.Sequence != 0 && tr.Sequence <= n.reconciled[name] {
@@ -267,7 +270,8 @@ func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 		return n.closeLocked(inc, n.clock.Now(), nil, reasonRemoved)
 	}
 	kind := mapTransition(tr, inc != nil)
-	if n.withholdLocked(tr, inc, kind) {
+	routes := n.routes.Load()
+	if n.withholdLocked(tr, inc, kind, routes) {
 		return false
 	}
 	sent := false
@@ -277,7 +281,7 @@ func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 	case mapRecovered:
 		return n.closeLocked(inc, tr.At, tr.Dependents, "")
 	case mapEscalate:
-		sent = n.escalateLocked(inc, tr)
+		sent = n.escalateLocked(inc, tr, routes)
 	case mapFlapping:
 		id, ok := n.newIDLocked(prefixEvent)
 		if !ok {
@@ -296,14 +300,16 @@ func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 
 // withholdLocked drops a silenced down or flap, and a silenced escalation
 // only when it would replace the open incident, and records that target in
-// withheld. A refused escalation is not a silenced event, so the caller
-// still runs escalateLocked, which changes nothing. The book is unchanged
-// here. The caller has already recorded the sequence.
-func (n *notifier) withholdLocked(tr Transition, inc *incident, kind mapKind) bool {
+// withheld. routes is the caller's table for this decision, the same one
+// passed to escalateLocked, so a route publication between the two cannot
+// change the answer. A refused escalation is not a silenced event, so the
+// caller still runs escalateLocked, which changes nothing. The book is
+// unchanged here. The caller has already recorded the sequence.
+func (n *notifier) withholdLocked(tr Transition, inc *incident, kind mapKind, routes *routeTable) bool {
 	switch kind {
 	case mapDown, mapFlapping:
 	case mapEscalate:
-		if !wouldEscalate(inc, tr, n.routes.Load()) {
+		if !wouldEscalate(inc, tr, routes) {
 			return false
 		}
 	case mapNone, mapRecovered:
@@ -393,6 +399,7 @@ func (n *notifier) snapshotsByName() map[string]alertSnapshot {
 // A snapshot that is still flapping queues one target.flapping, whether or
 // not an incident is open, and does not open or escalate. A non-flapping DOWN
 // snapshot opens a down when no incident is open and otherwise escalates.
+// That escalation uses the route table this call loads once.
 // A released down or escalation records and acknowledges the snapshot
 // sequence, so reconcile does not apply that snapshot again on this tick and
 // an older queued transition cannot close the released incident or page
@@ -424,7 +431,8 @@ func (n *notifier) releaseSilencedLocked(name string, s alertSnapshot, now time.
 		if inc := n.b.openIncidentFor(name); inc == nil {
 			page = n.openDownLocked(tr)
 		} else {
-			page = n.escalateLocked(inc, tr)
+			routes := n.routes.Load()
+			page = n.escalateLocked(inc, tr, routes)
 		}
 	}
 	if page {
@@ -453,9 +461,10 @@ func wouldEscalate(inc *incident, tr Transition, routes *routeTable) bool {
 
 // escalateLocked replaces inc with a new incident when wouldEscalate reports
 // that tr outranks it: inc closes with reason escalated, then the new down
-// opens. A down that does not outrank inc, or names no check, changes nothing.
-func (n *notifier) escalateLocked(inc *incident, tr Transition) bool {
-	routes := n.routes.Load()
+// opens. routes is the table the caller loaded for this decision, and the
+// new down is ranked with it. A down that does not outrank inc, or names no
+// check, changes nothing.
+func (n *notifier) escalateLocked(inc *incident, tr Transition, routes *routeTable) bool {
 	if !wouldEscalate(inc, tr, routes) {
 		return false
 	}

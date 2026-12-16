@@ -325,6 +325,60 @@ func TestSilenceEndKeepsExistingIncident(t *testing.T) {
 	}
 }
 
+// A restored snapshot names no check. Its fallback severity can outrank the
+// open warn incident, and a silence still leaves that incident alone.
+func TestSilenceChecklessSnapshotChangesNothing(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.h.n.ObserveTransition(tieredTransition(t, 1, StateUp, warnTier, now))
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	opened := e.h.n.openIncidents()
+	if len(opened) != 1 || opened[0].Down.Severity != SeverityWarn {
+		t.Fatalf("warn incident %+v", opened)
+	}
+	e.silenceUntil(t, now.Add(time.Hour))
+	tr := tieredTransition(t, 2, StateDown, pageTier, now)
+	tr.Check = ""
+	if downSeverity(tr, nil) != SeverityPage {
+		t.Fatalf("fallback severity %s", downSeverity(tr, nil))
+	}
+	e.h.n.ObserveTransition(tr)
+	waitAck(t, e.h.alert, tr.Target.Name, tr.Sequence)
+	if e.sink.callCount() != 1 {
+		t.Fatalf("new events %v", e.sink.eventTypes(t))
+	}
+	still := e.h.n.openIncidents()
+	if len(still) != 1 || still[0].ID != opened[0].ID || still[0].Down.Severity != SeverityWarn {
+		t.Fatalf("incident %+v", still)
+	}
+	if n := testutil.CollectAndCount(e.h.n.m.silencedC); n != 0 {
+		t.Fatalf("tailwatch_notify_silenced_total changed (%d series)", n)
+	}
+	out := e.logs.String()
+	if strings.Contains(out, "notification silenced") {
+		t.Fatalf("log:\n%s", out)
+	}
+	setCleanSnapshot(t, e.h.alert, alertSnapshot{
+		Sequence: tr.Sequence, Name: tr.Target.Name, State: StateDown, Flapping: false,
+		Check: tr.Check, Layer: tr.Layer, Err: tr.Err, Since: tr.Since, At: tr.At,
+		Failures: tr.Failures, Path: tr.Path, DownSince: tr.DownSince, Removed: false, Dirty: false,
+		Target: tr.Target,
+	})
+	endSilence(t, e)
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+	if e.sink.callCount() != 1 {
+		t.Fatalf("events after silence %v", e.sink.eventTypes(t))
+	}
+	if strings.Contains(e.logs.String(), "silence ended") {
+		t.Fatalf("log:\n%s", e.logs.String())
+	}
+	if later := e.h.n.openIncidents(); len(later) != 1 || later[0].ID != opened[0].ID ||
+		later[0].Down.Severity != SeverityWarn {
+		t.Fatalf("incident after silence %+v", later)
+	}
+}
+
 func TestSilenceDeleteReleasesWithinOneTick(t *testing.T) {
 	t.Parallel()
 	e := startSilenced(t, 0)
