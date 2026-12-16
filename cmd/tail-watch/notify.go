@@ -265,7 +265,7 @@ func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 		return n.closeLocked(inc, n.clock.Now(), nil, reasonRemoved)
 	}
 	kind := mapTransition(tr, inc != nil)
-	if n.withholdLocked(name, kind) {
+	if n.withholdLocked(tr, inc, kind) {
 		return false
 	}
 	switch kind {
@@ -288,17 +288,24 @@ func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 	return false
 }
 
-// withholdLocked drops a down, escalation or flap while name is silenced and
-// records the target in withheld. The book is unchanged. The caller has
-// already recorded the sequence.
-func (n *notifier) withholdLocked(name string, kind mapKind) bool {
+// withholdLocked drops a silenced down or flap, and a silenced escalation
+// only when it would replace the open incident, and records that target in
+// withheld. A refused escalation is not a silenced event, so the caller
+// still runs escalateLocked, which changes nothing. The book is unchanged
+// here. The caller has already recorded the sequence.
+func (n *notifier) withholdLocked(tr Transition, inc *incident, kind mapKind) bool {
 	switch kind {
-	case mapDown, mapEscalate, mapFlapping:
+	case mapDown, mapFlapping:
+	case mapEscalate:
+		if !wouldEscalate(inc, tr, n.routes.Load()) {
+			return false
+		}
 	case mapNone, mapRecovered:
 		return false
 	default:
 		return false
 	}
+	name := tr.Target.Name
 	sil, ok := n.cfg.Silences.active(name, n.clock.Now())
 	if !ok {
 		return false
@@ -419,17 +426,24 @@ func (n *notifier) releaseSilencedLocked(name string, s alertSnapshot, now time.
 	return page
 }
 
-// escalateLocked replaces inc with a new incident when tr's down outranks the
-// incident's severity: inc closes with reason escalated, then the new down
-// opens. A down that does not outrank inc, or names no check, changes nothing.
-func (n *notifier) escalateLocked(inc *incident, tr Transition) bool {
+// wouldEscalate reports whether tr would replace inc. escalateLocked and
+// withholdLocked share it, so a silence withholds an escalation only when
+// that escalation would be sent.
+func wouldEscalate(inc *incident, tr Transition, routes *routeTable) bool {
 	// A restored incident's snapshot names no tripping check, so it cannot
 	// say what severity the target would page at now.
-	if tr.Check == "" {
+	if inc == nil || tr.Check == "" {
 		return false
 	}
+	return downSeverity(tr, routes).rank() > inc.Down.Severity.rank()
+}
+
+// escalateLocked replaces inc with a new incident when wouldEscalate reports
+// that tr outranks it: inc closes with reason escalated, then the new down
+// opens. A down that does not outrank inc, or names no check, changes nothing.
+func (n *notifier) escalateLocked(inc *incident, tr Transition) bool {
 	routes := n.routes.Load()
-	if downSeverity(tr, routes).rank() <= inc.Down.Severity.rank() {
+	if !wouldEscalate(inc, tr, routes) {
 		return false
 	}
 	id, ok := n.newIDLocked(prefixEvent)

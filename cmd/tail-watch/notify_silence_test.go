@@ -259,6 +259,27 @@ func TestSilenceExpiryPagesOnce(t *testing.T) {
 	}
 }
 
+func TestSilenceReleaseRunsBeforeReconcile(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 30*time.Minute)
+	start := e.h.clock.Now()
+	end := start.Add(90 * time.Minute)
+	e.silenceUntil(t, end)
+	e.h.n.ObserveTransition(downTransition(1, start))
+	waitSilenced(t, e.h, EventDown)
+	e.h.alert.setSnapshot(namedSnap("nyc-nas", 2, StateDown, start, start))
+	e.tickTo(t, end, 3)
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 1 || got[0].Type != EventDown || got[0].Late {
+		t.Fatalf("page %+v", got)
+	}
+	if !got[0].Time.Time().Equal(end) {
+		t.Fatalf("time %s", got[0].Time.Time())
+	}
+	assertNoDropped(t, e.h)
+}
+
 func TestSilenceEndAfterRecoverySendsNothing(t *testing.T) {
 	t.Parallel()
 	e := startSilenced(t, 0)
@@ -295,8 +316,12 @@ func TestSilenceEndKeepsExistingIncident(t *testing.T) {
 	if len(still) != 1 || still[0].ID != opened[0].ID {
 		t.Fatalf("incident %+v", still)
 	}
-	if !strings.Contains(e.logs.String(), `"paged":false`) {
-		t.Fatalf("log:\n%s", e.logs.String())
+	if n := testutil.CollectAndCount(e.h.n.m.silencedC); n != 0 {
+		t.Fatalf("tailwatch_notify_silenced_total changed (%d series)", n)
+	}
+	out := e.logs.String()
+	if strings.Contains(out, "notification silenced") || strings.Contains(out, "silence ended") {
+		t.Fatalf("log:\n%s", out)
 	}
 }
 

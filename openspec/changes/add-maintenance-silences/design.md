@@ -67,6 +67,17 @@ sequence, as for any other handled transition. It counts the withheld event in
 escalation, `target.flapping` for flapping) and logs `notification silenced`
 at info with the target, the event type and the silence's `ends_at`.
 
+An escalation is withheld only when it would be sent: it names a check and
+outranks the open incident (`wouldEscalate`, shared with `escalateLocked`).
+A same-severity down on an open incident is not an event, so it is not
+counted, not logged and not released, and a silence that saw only those logs
+no `silence ended`.
+
+The end of a silence is released on the tick before `reconcile` runs, so a
+dirty snapshot waiting at expiry is sent by the release with `time` set to
+now rather than applied by `reconcile` with its old `At`, which a short
+`max_age` would expire.
+
 Withholding in a sink worker instead would mark the down `dropped`, which
 breaks recovery eligibility and counts as a delivery failure in
 `tailwatch_notify_dropped_total`, which operators alert on.
