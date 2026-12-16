@@ -133,9 +133,12 @@ mutex, in `releaseSilencedLocked`:
   `reconcile` opens as a down, settling `UP` sends nothing. This release
   acknowledges the snapshot, so `reconcile` does not re-apply a dirty copy
   with `Flapping` cleared as a down, but does not advance the reconciled
-  sequence, so a recovery still in the intake closes its incident. If the
-  flap transition itself is still queued, a second `target.flapping` goes
-  out; a duplicate warn is preferred to a lost recovery;
+  sequence, so a recovery still in the intake closes its incident. It
+  records the sequence as a flap-release watermark instead: a queued down,
+  escalation or flap at or below it is dropped, so neither an older down
+  pages during damping nor the flap goes out twice. A recovery or a removal
+  still applies. The watermark is cleared once the reconciled sequence
+  passes it, or when the target is removed;
 - skips a target with no snapshot, a removed snapshot, or a state other than
   `DOWN` (an `UP` target recovered during the silence and gets nothing; a
   `SUPPRESSED` target is covered by its parent's page);

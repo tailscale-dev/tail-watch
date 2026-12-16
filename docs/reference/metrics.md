@@ -86,7 +86,7 @@ event is not counted in `tailwatch_notify_dropped_total`.
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
 | `tailwatch_silences_active` | gauge | | Active maintenance silences. |
-| `tailwatch_notify_silenced_total` | counter | `type` | Notifications withheld because the target was silenced. `type` is `target.down` for a down or an escalation, or `target.flapping`. |
+| `tailwatch_notify_silenced_total` | counter | `type` | Notifications withheld because the target was silenced. `type` is `target.down` for a down or an escalation that would have been sent, or `target.flapping`. |
 
 See [Silence a monitor](../how-to/silence-a-monitor.md).
 

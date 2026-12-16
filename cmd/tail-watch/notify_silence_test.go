@@ -819,6 +819,36 @@ func TestSilenceNormalEscalationAfterExpiryClearsWithheld(t *testing.T) {
 	}
 }
 
+func TestSilenceFlapReleaseDropsQueuedDown(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.silenceUntil(t, now.Add(time.Hour))
+	down := downTransition(1, now)
+	e.h.n.ObserveTransition(down)
+	waitSilenced(t, e.h, EventDown)
+	endSilence(t, e)
+	setCleanSnapshot(t, e.h.alert, midFlapSnapshot(down, 4))
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+	e.h.n.ObserveTransition(upTransition(2, now))
+	e.h.n.ObserveTransition(downTransition(3, now))
+	flap := upTransition(4, now)
+	flap.Flapping = true
+	e.h.n.ObserveTransition(flap)
+	barrier := upTransition(5, e.h.clock.Now())
+	barrier.Target.Name = "barrier"
+	e.h.n.ObserveTransition(barrier)
+	waitAck(t, e.h.alert, "barrier", 5)
+	if open := e.h.n.openIncidents(); len(open) != 0 {
+		t.Fatalf("open %+v", open)
+	}
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 1 || got[0].Type != EventFlapping {
+		t.Fatalf("events %+v", got)
+	}
+}
+
 func TestSilenceFlapReleaseKeepsQueuedRecovery(t *testing.T) {
 	t.Parallel()
 	e := startSilenced(t, 0)
@@ -847,9 +877,9 @@ func TestSilenceFlapReleaseKeepsQueuedRecovery(t *testing.T) {
 	if open := e.h.n.openIncidents(); len(open) != 0 {
 		t.Fatalf("open %+v", open)
 	}
-	eventually(t, func() bool { return e.sink.callCount() >= 3 })
+	eventually(t, func() bool { return e.sink.callCount() == 3 })
 	got := deliveredEvents(t, e.sink)
-	if len(got) < 3 || len(got) > 4 {
+	if len(got) != 3 {
 		t.Fatalf("events %+v", got)
 	}
 	if got[0].Type != EventDown || got[0].ID != warn.ID || got[0].Severity != SeverityWarn {
@@ -860,9 +890,6 @@ func TestSilenceFlapReleaseKeepsQueuedRecovery(t *testing.T) {
 	}
 	if got[2].Type != EventRecovered || got[2].DownEventID != warn.ID || got[2].Reason != "" {
 		t.Fatalf("recovery %+v", got[2])
-	}
-	if len(got) == 4 && (got[3].Type != EventFlapping || got[3].Reason == reasonEscalated) {
-		t.Fatalf("flap %+v", got[3])
 	}
 }
 
@@ -894,6 +921,42 @@ func TestSilenceFlapReleaseKeepsOpenIncident(t *testing.T) {
 	open := e.h.n.openIncidents()
 	if len(open) != 1 || open[0].ID != warn.ID || open[0].Down.Severity != SeverityWarn {
 		t.Fatalf("open %+v", open)
+	}
+}
+
+func TestEscalateUsesCallersRouteTable(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, harnessOpts{
+		sinks: []SinkConfig{testSink("a")}, stateDir: "", tags: nil, intake: 0, scripts: nil, clock: nil,
+	})
+	route := func(sev Severity) *routeTable {
+		return newRouteTable([]Route{{
+			Name: "r", Severity: sev, Names: []string{"a"}, Indexes: []int{0},
+			Missing: nil, Mention: "", Source: "",
+		}})
+	}
+	original := route(SeverityWarn)
+	target := nasTarget()
+	target.Route = "r"
+	tr := downTransition(2, h.clock.Now())
+	tr.From = StateDown
+	tr.Target = target
+	if downSeverity(tr, original) != SeverityWarn || downSeverity(tr, route(SeverityPage)) != SeverityPage {
+		t.Fatalf("severity %s under the warn table, %s under the page table",
+			downSeverity(tr, original), downSeverity(tr, route(SeverityPage)))
+	}
+	ev := newDownEventIn("evt_warn", h.n.cfg.Collector, tr, original)
+	h.n.mu.Lock()
+	defer h.n.mu.Unlock()
+	h.n.routes.Store(route(SeverityPage))
+	inc := h.n.b.openIncident(ev, targetDefOf(target), tr.Since, []string{"a"}, "")
+	if h.n.escalateLocked(inc, tr, original) {
+		t.Fatal("escalated")
+	}
+	still := h.n.b.openIncidentFor(target.Name)
+	if still == nil || still.ID != inc.ID || still.Status != incidentOpen ||
+		still.Down.Severity != SeverityWarn || still.Recovery != nil {
+		t.Fatalf("open %+v", still)
 	}
 }
 

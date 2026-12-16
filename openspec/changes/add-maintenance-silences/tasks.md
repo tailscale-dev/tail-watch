@@ -23,6 +23,7 @@
 - [x] 3.6 In `cmd/tail-watch/silence.go`, skip a stored silence whose `ends_at` is more than 24 hours from now, even when it is within 24 hours of its `created_at`. Verify in `TestLoadSilences`: such an entry is skipped with `ends_at is more than 24 hours from now` while a valid entry in the same file loads, and an `ends_at` exactly 24 hours ahead still loads.
 - [x] 3.7 A down, escalation or flap sent normally removes the target from `withheld`; a flapping release acknowledges its snapshot without advancing the reconciled sequence. Verify in `cmd/tail-watch/notify_silence_test.go`: a flap sent after expiry and before the tick is not sent again; a recovery queued behind a flap release still closes its incident; a flap release leaves an open warn incident as it is.
 - [x] 3.8 `applyLocked` loads the route table once and passes it to `withholdLocked` and `escalateLocked`, so a route edit between them cannot let an escalation past a silence. Verify in `cmd/tail-watch/notify_silence_test.go` that a checkless snapshot under a silence changes, counts and logs nothing.
+- [x] 3.9 A flapping release records a flap-release watermark; `applyLocked` drops a queued down, escalation or flap at or below it and still applies a recovery or removal. Verify in `cmd/tail-watch/notify_silence_test.go`: a queued DOWN behind a flap release opens no incident and the flap is sent once; `escalateLocked` decides with the caller's route table.
 
 ## 4. Startup wiring (`cmd/tail-watch/main.go`)
 
