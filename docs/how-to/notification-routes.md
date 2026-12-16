@@ -27,7 +27,8 @@ Two rules hold whether or not the monitor is on a route:
 - A recovery goes to the sinks that received its down. Editing the route
   later does not change where that recovery goes.
 
-`collector.started` and a test notification ignore routes.
+`collector.started`, `collector.impaired`, `collector.recovered` and a test
+notification ignore routes.
 
 ## Define a route in the config file
 

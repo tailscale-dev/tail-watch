@@ -49,6 +49,9 @@ type app struct {
 	socket string
 	listen string
 	ui     bool
+	// once is true for --once. That command still builds an alerter, so the
+	// collector health watch reads this flag on its own.
+	once bool
 	// dynamic holds the entries read from targets.json when the UI is on.
 	dynamic []dynamicTarget
 	// uiRoutes holds the entries read from routes.json when the UI is on.
@@ -119,6 +122,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		socket: socket,
 		listen: cfg.ListenAddr(*flags.listen),
 		ui:     ui,
+		once:   false,
 
 		dynamic:  nil,
 		uiRoutes: nil,
@@ -158,6 +162,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if *flags.once {
+		a.once = true
 		return a.runOnce()
 	}
 	if notifyErr := a.buildNotifier(); notifyErr != nil {
@@ -450,6 +455,20 @@ func (a *app) startCollectors(ctx context.Context, p *prober.Prober) *runtimeReg
 	go a.presence.run(ctx)
 	if !a.cfg.Collector.LocalOnly {
 		go a.learner.run(ctx)
+	}
+	if !a.cfg.Collector.LocalOnly && !a.once {
+		var notify healthNotifier
+		if a.notify != nil {
+			notify = a.notify
+		}
+		go newSelfHealth(selfHealthConfig{
+			Log:        a.log,
+			Clock:      a.clock,
+			Watch:      a.watchBus,
+			Alerter:    a.alerts,
+			Notifier:   notify,
+			Registerer: a.metricRegisterer(),
+		}).run(ctx)
 	}
 	for _, t := range targets {
 		if addErr := reg.AddTarget(t); addErr != nil && a.log != nil {

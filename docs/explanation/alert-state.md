@@ -19,7 +19,7 @@ Every target is in exactly one of four states:
 | `UNKNOWN` | No verdict yet since the process started. |
 | `UP` | Every check has been passing. |
 | `DOWN` | A check failed `fail_threshold` times in a row. |
-| `SUPPRESSED` | A parent that the target depends on is down. |
+| `SUPPRESSED` | A parent that the target depends on is down, or the collector's own tailscaled is impaired. |
 
 The states are held in memory only. A restart begins again at `UNKNOWN`, and
 the durable part of an outage is the incident record described in
@@ -164,6 +164,54 @@ incident is preserved through suppression and release. The target sends its
 recovery once damping permits, with the original outage start time, and
 continued failures do not open a second incident.
 
+## When the collector's own tailscaled is down
+
+A collector that cannot trust its own tailscaled would otherwise page for
+every tailnet target. tail-watch treats that as one impairment of the
+collector.
+
+The impairment starts the moment any of these is true:
+
+- The LocalAPI bus cannot be reached.
+- tailscaled's state is not `Running`.
+- tailscaled reports `network-status`, `no-derp-home`, `login-state`,
+  `wantrunning-false` or `warming-up`.
+
+It ends only after those conditions have been clear for 30 seconds. A
+condition that returns inside that window continues the same impairment.
+tailscaled can look healthy for a few seconds after `tailscale up` and then
+report `no-derp-home`. Releasing in that gap would recheck every target
+through a tunnel that is still coming up.
+
+`not-in-map-poll` does not count, and neither do `mapresponse-timeout` or
+`no-derp-connection`. A control outage leaves established WireGuard sessions
+working, so data-plane checks still answer truthfully. Suppressing on
+`not-in-map-poll` would hide real outages for as long as control stayed
+unreachable. `no-derp-connection` is only the home DERP region. Other regions
+and direct paths can still carry checks.
+
+While the collector is impaired, every target whose network is not `local`
+is treated as if an ancestor were down. `UNKNOWN`, `UP`, held and releasing
+targets move to `SUPPRESSED` with no alert. A target already `DOWN` stays
+`DOWN` and can still recover on its own checks. `network: local` targets are
+unchanged, because those checks do not cross tailscaled. A failure during
+the impairment keeps its usual layer in `tailwatch_failure_layer_total`.
+There is no collector layer.
+
+Escalation is suspended for those tailnet targets. After the impairment
+ends, only failures that happen then count toward a higher severity.
+
+The log line `collector impaired` is written when the impairment starts.
+`collector.impaired` is sent only after it has lasted one minute, at
+severity `page`. An impairment that ends sooner sends no event. When an
+announced impairment ends, tail-watch logs `collector recovered` and sends
+`collector.recovered`. Suppressed targets with no other down ancestor are
+released and rechecked, the same way a recovered router releases the devices
+behind it. A parent that is still down keeps its children suppressed.
+
+The fields are in the [event payload reference](../reference/payload.md).
+The gauges are in the [metrics reference](../reference/metrics.md).
+
 ## Quorum across collectors
 
 One collector sees the tailnet from one place. If its uplink fails it will
@@ -204,5 +252,7 @@ relationships help when you tune them:
 ## Related pages
 
 - [Configuration reference](../reference/config.md) for every key named here.
-- [Metrics reference](../reference/metrics.md) for `tailwatch_target_state`.
+- [Metrics reference](../reference/metrics.md) for `tailwatch_target_state`
+  and `tailwatch_collector_impaired`.
+- [Event payload](../reference/payload.md) for `collector.impaired`.
 - [Failure layers](failure-layers.md) for the labels that drive the wait.

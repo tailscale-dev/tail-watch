@@ -23,7 +23,9 @@ suppressed NAS shown as "behind nyc-router"](docs/images/monitor-ui-list.png)
 - **A named failure layer.** Every failed check is labeled `unrouted`, `control`,
   `tunnel`, `lan` or `service`, so the alert starts the diagnosis.
 - **Router-aware alerts.** tail-watch learns which subnet router a LAN target depends
-  on and suppresses the devices behind it while the router is down.
+  on and suppresses the devices behind it while the router is down. A collector
+  whose own tailscaled is down sends one `collector.impaired` alert instead of
+  paging for every target.
 - **One alert per outage.** Alerts fire on state changes, with flap damping, to
   Slack, Microsoft Teams, PagerDuty or a signed webhook. Routes pick which sinks
   hear a monitor, a sink can keep its queue on disk across restarts, and secrets

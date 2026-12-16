@@ -277,7 +277,7 @@ func (b *book) beginUnit(sink, id string, items []*queued, body []byte) *unit {
 			continue
 		}
 		switch it.Event.Type {
-		case EventFlapping, EventDegraded, EventStarted, EventTest:
+		case EventFlapping, EventDegraded, EventStarted, EventImpaired, EventCollectorRecovered, EventTest:
 			// carries no incident delivery state
 		case EventDown:
 			d.Down, d.DownTried = phaseAttempted, true
@@ -315,7 +315,7 @@ func (b *book) ackUnit(u *unit, now time.Time) {
 			continue
 		}
 		switch it.Event.Type {
-		case EventFlapping, EventDegraded, EventStarted, EventTest:
+		case EventFlapping, EventDegraded, EventStarted, EventImpaired, EventCollectorRecovered, EventTest:
 			// carries no incident delivery state
 		case EventDown:
 			d.Down = phaseAcked
@@ -363,7 +363,7 @@ func (b *book) dropItem(sink string, it *queued, reason string) {
 		return
 	}
 	switch it.Event.Type {
-	case EventFlapping, EventDegraded, EventStarted, EventTest:
+	case EventFlapping, EventDegraded, EventStarted, EventImpaired, EventCollectorRecovered, EventTest:
 		// carries no incident delivery state
 	case EventDown:
 		d.Down = phaseDropped

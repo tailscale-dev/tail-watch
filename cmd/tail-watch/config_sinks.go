@@ -47,12 +47,14 @@ const (
 type EventType string
 
 const (
-	EventDown      EventType = "target.down"
-	EventRecovered EventType = "target.recovered"
-	EventFlapping  EventType = "target.flapping"
-	EventDegraded  EventType = "target.degraded"
-	EventStarted   EventType = "collector.started"
-	EventTest      EventType = "test"
+	EventDown               EventType = "target.down"
+	EventRecovered          EventType = "target.recovered"
+	EventFlapping           EventType = "target.flapping"
+	EventDegraded           EventType = "target.degraded"
+	EventStarted            EventType = "collector.started"
+	EventImpaired           EventType = "collector.impaired"
+	EventCollectorRecovered EventType = "collector.recovered"
+	EventTest               EventType = "test"
 )
 
 // knownSinkTypes lists every sink type the config accepts.
@@ -61,7 +63,10 @@ func knownSinkTypes() []string {
 }
 
 func knownEventTypes() []EventType {
-	return []EventType{EventDown, EventRecovered, EventFlapping, EventDegraded, EventStarted, EventTest}
+	return []EventType{
+		EventDown, EventRecovered, EventFlapping, EventDegraded,
+		EventStarted, EventImpaired, EventCollectorRecovered, EventTest,
+	}
 }
 
 // rank orders severities: info < warn < page.
@@ -451,10 +456,10 @@ func resolveSinkFilters(fail func(key, format string, args ...any), rs rawSink, 
 		return
 	}
 	if len(rs.Events) == 0 {
-		s.Events = []EventType{EventDown, EventRecovered}
+		s.Events = []EventType{EventDown, EventRecovered, EventImpaired, EventCollectorRecovered}
 	}
 	for _, e := range s.Events {
-		if e != EventDown && e != EventRecovered {
+		if e != EventDown && e != EventRecovered && e != EventImpaired && e != EventCollectorRecovered {
 			fail("events", "%s is not valid for a pagerduty sink", e)
 		}
 	}

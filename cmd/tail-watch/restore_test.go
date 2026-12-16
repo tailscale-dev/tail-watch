@@ -93,7 +93,7 @@ func downIDs(t *testing.T, f *fakeSink) ([]Event, []Event) {
 				downs = append(downs, e)
 			case EventRecovered:
 				recoveries = append(recoveries, e)
-			case EventFlapping, EventDegraded, EventStarted, EventTest:
+			case EventFlapping, EventDegraded, EventStarted, EventImpaired, EventCollectorRecovered, EventTest:
 			}
 		}
 	}

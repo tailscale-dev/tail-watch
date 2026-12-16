@@ -407,6 +407,7 @@ func TestRunCheckRecordsTimeout(t *testing.T) {
 		socket:   "",
 		listen:   "",
 		ui:       false,
+		once:     false,
 		dynamic:  nil,
 		uiRoutes: nil,
 		registry: nil,

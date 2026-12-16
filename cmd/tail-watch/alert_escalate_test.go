@@ -99,6 +99,38 @@ func TestEscalation(t *testing.T) {
 	})
 }
 
+func TestEscalationWhileCollectorImpaired(t *testing.T) {
+	t.Parallel()
+	target := alertTarget("web", warnTier)
+	al, _, tr := testAlerter(t, []*Target{target}, nil)
+	pass(al, target)
+	failTier(al, target, warnTier, layerService, 3)
+	tr.wait(t, 1)
+	al.SetCollectorImpaired(true)
+	failRefused(al, target, 3)
+	tr.expectQuiet(t, 1)
+	al.SetCollectorImpaired(false)
+	failRefused(al, target, 1)
+	tr.expectQuiet(t, 1)
+	failRefused(al, target, 1)
+	tr.expectQuiet(t, 1)
+	failRefused(al, target, 1)
+	got := tr.wait(t, 2)
+	esc := got[1]
+	if esc.From != StateDown || esc.To != StateDown || esc.Check != warnTier ||
+		esc.Failures != 3 || downSeverity(esc, nil) != SeverityPage {
+		t.Fatalf("escalation %+v", esc)
+	}
+}
+
+func failRefused(al *alerter, target *Target, n int) {
+	for range n {
+		cl := failClass(target, warnTier, layerService, time.Time{})
+		cl.Err = errors.New("connection refused")
+		al.ObserveClassified(cl)
+	}
+}
+
 // A DOWN child at a warn tier whose reachability fails under a reachability
 // parent gets the grace a hold gives a target that is not yet down.
 func TestEscalationUnderParent(t *testing.T) {

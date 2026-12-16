@@ -499,7 +499,8 @@ sinks:
 	us := cfg.Sinks[0]
 	if us.Type != sinkPagerDuty || us.Region != pagerDutyRegionUS || us.RoutingKey.Env != "PD_ROUTING_KEY" ||
 		us.RoutingKey.File != "" || us.URL.isSet() || us.StatusURL == "" || us.Queue != queueDisk ||
-		len(us.Events) != 2 || us.Events[0] != EventDown || us.Events[1] != EventRecovered {
+		len(us.Events) != 4 || us.Events[0] != EventDown || us.Events[1] != EventRecovered ||
+		us.Events[2] != EventImpaired || us.Events[3] != EventCollectorRecovered {
 		t.Fatalf("us sink: %+v", us)
 	}
 	eu := cfg.Sinks[1]
@@ -526,8 +527,11 @@ sinks:
 		DownSince: tr.At, Recovery: nil, Sinks: nil,
 	}
 	recovered := newRecoveredEvent("evt_R", goldenCollector(), inc, tr.At, nil, "")
-	if !s.accepts(down, nil) || !s.accepts(recovered, nil) {
-		t.Fatal("down and recovered must be delivered")
+	impaired := collectorImpairedSample()
+	collectorRecovered := collectorRecoveredSample()
+	if !s.accepts(down, nil) || !s.accepts(recovered, nil) || !s.accepts(impaired, nil) ||
+		!s.accepts(collectorRecovered, nil) {
+		t.Fatal("down, recovered and collector events must be delivered")
 	}
 	flap := newFlappingEvent("evt_F", goldenCollector(), tr)
 	started := newStartedEvent("evt_S", goldenCollector(), tr.At)
@@ -536,6 +540,25 @@ sinks:
 	}
 	if _, reason := s.explain(flap, nil); reason != "events" {
 		t.Fatalf("flapping reason %q", reason)
+	}
+}
+
+func TestCollectorEventTypesAccepted(t *testing.T) {
+	t.Parallel()
+	cfg, err := parseConfig([]byte(sinkBase + `
+sinks:
+  - {name: hook, type: webhook, url_env: U, events: [collector.impaired, collector.recovered]}
+  - {name: pd, type: pagerduty, routing_key_env: K, events: [target.down, collector.impaired, collector.recovered]}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook, pd := cfg.Sinks[0].Events, cfg.Sinks[1].Events
+	if len(hook) != 2 || hook[0] != EventImpaired || hook[1] != EventCollectorRecovered {
+		t.Fatalf("webhook events %v", hook)
+	}
+	if len(pd) != 3 || pd[0] != EventDown || pd[1] != EventImpaired || pd[2] != EventCollectorRecovered {
+		t.Fatalf("pagerduty events %v", pd)
 	}
 }
 

@@ -38,9 +38,10 @@ sinks:
 - `region` is `us` (the default) or `eu`. `us` posts to
   `https://events.pagerduty.com/v2/enqueue`. `eu` posts to
   `https://events.eu.pagerduty.com/v2/enqueue`.
-- `events` defaults to `target.down` and `target.recovered`. Any other type,
-  including `target.flapping` and `collector.started`, is a config error.
-  Flapping has no recovery event, so a trigger for it would stay open.
+- `events` defaults to `target.down`, `target.recovered`,
+  `collector.impaired` and `collector.recovered`. `target.flapping` and
+  `collector.started` are config errors. Flapping has no recovery event, so a
+  trigger for it would stay open.
 - Severity maps as `page` to `critical`, `warn` to `warning`, and `info` to
   `info`.
 - `status_url` adds a link to `<status_url>/#<target>` on the trigger.
@@ -76,6 +77,24 @@ resolve arrives first and the trigger opens a new alert. See
 Two collectors that watch the same target and check share one PagerDuty alert,
 because they send the same `dedup_key`. The first recovery resolves it for
 both. Use a different integration key for each collector when that matters.
+
+## When the collector is impaired
+
+A collector whose own tailscaled stays impaired for one minute triggers one
+alert, and `collector.recovered` resolves it. The `dedup_key` is
+`tail-watch-collector/<collector name>`. An empty name is sent as
+`tail-watch`, so that key is `tail-watch-collector/tail-watch`.
+`payload.source` is that name and `payload.component` is `tailscaled`. The
+summary names the collector and the error. Details include the tailscaled
+state and warnings, when the impairment started, the suppressed target names,
+the event id and the collector name. When `status_url` is set, the trigger
+links to that URL with any trailing slash removed and with no target
+fragment. See [Alert state](../explanation/alert-state.md).
+
+An explicit list such as `events: [target.down, target.recovered]` omits
+`collector.impaired` and `collector.recovered`, so the sink hears nothing
+while the collector is impaired. See
+[the events filter](../reference/config.md#common-keys).
 
 ## Try it
 

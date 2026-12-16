@@ -23,7 +23,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"tailscale.com/client/local"
+	"tailscale.com/health"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tstest"
@@ -44,7 +46,7 @@ func TestBindChecksTLS(t *testing.T) {
 	})
 	wired := &app{
 		cfg: nil, env: nil, log: nil, clock: clk, pub: nil, stdout: nil,
-		socket: "", listen: "", ui: false,
+		socket: "", listen: "", ui: false, once: false,
 		dynamic: nil, uiRoutes: nil, registry: nil,
 		resolver: resolver, presence: nil, class: nil, learner: nil,
 		alerts: nil, notify: nil, metrics: nil,
@@ -77,7 +79,7 @@ func TestBindChecksTLS(t *testing.T) {
 
 	local := &app{
 		cfg: nil, env: nil, log: nil, clock: clk, pub: nil, stdout: nil,
-		socket: "", listen: "", ui: false,
+		socket: "", listen: "", ui: false, once: false,
 		dynamic: nil, uiRoutes: nil, registry: nil,
 		resolver: nil, presence: nil, class: nil, learner: nil,
 		alerts: nil, notify: nil, metrics: nil,
@@ -127,7 +129,7 @@ func TestBoundTLSCheckUsesAppClock(t *testing.T) {
 	env := startTLS(t, ca.leaf(t, "web.example.ts.net", start.Add(-time.Hour), start.Add(6*24*time.Hour)))
 	local := &app{
 		cfg: nil, env: nil, log: nil, clock: clk, pub: nil, stdout: nil,
-		socket: "", listen: "", ui: false,
+		socket: "", listen: "", ui: false, once: false,
 		dynamic: nil, uiRoutes: nil, registry: nil,
 		resolver: nil, presence: nil, class: nil, learner: nil,
 		alerts: nil, notify: nil, metrics: nil,
@@ -803,6 +805,7 @@ targets:
 		socket: missing,
 		listen: "127.0.0.1:0",
 		ui:     false,
+		once:   false,
 
 		dynamic:  nil,
 		uiRoutes: nil,
@@ -837,6 +840,241 @@ targets:
 	if got := calls.Load(); got != 0 {
 		t.Fatalf("LocalAPI client requested %d times in local-only mode", got)
 	}
+}
+
+func TestLocalOnlySkipsCollectorHealth(t *testing.T) {
+	t.Parallel()
+	var cfg Config
+	cfg.Collector.LocalOnly = true
+	cfg.Targets = []Target{*alertTarget("disk", "tcp:9")}
+	reg := prometheus.NewRegistry()
+	called := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	a := healthWatchApp(t, &cfg, reg, false, func(context.Context, ipn.NotifyWatchOpt) (ipnWatch, error) {
+		select {
+		case called <- struct{}{}:
+		default:
+		}
+		return nil, errors.New("no bus")
+	})
+	runtime := a.startCollectors(ctx, nil)
+	t.Cleanup(func() {
+		cancel()
+		runtime.pool.shutdown()
+	})
+	select {
+	case <-called:
+		t.Fatal("local-only mode subscribed to the IPN bus")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if registryHas(t, reg, "tailwatch_collector_impaired") {
+		t.Fatal("local-only mode registered tailwatch_collector_impaired")
+	}
+}
+
+func TestOnceSkipsCollectorHealth(t *testing.T) {
+	t.Parallel()
+	var cfg Config
+	cfg.Targets = []Target{*alertTarget("nas", "icmp")}
+	reg := prometheus.NewRegistry()
+	var mu sync.Mutex
+	var masks []ipn.NotifyWatchOpt
+	ctx, cancel := context.WithCancel(context.Background())
+	a := healthWatchApp(t, &cfg, reg, true, func(ctx context.Context, mask ipn.NotifyWatchOpt) (ipnWatch, error) {
+		mu.Lock()
+		masks = append(masks, mask)
+		mu.Unlock()
+		return runningBus(ctx, mask)
+	})
+	runtime := a.startCollectors(ctx, nil)
+	t.Cleanup(func() {
+		cancel()
+		runtime.pool.shutdown()
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		mu.Lock()
+		n := len(masks)
+		mu.Unlock()
+		if n > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(masks) == 0 {
+		t.Fatal("presence did not subscribe")
+	}
+	for _, mask := range masks {
+		stateBit, healthBit := healthWatchBits(mask)
+		if stateBit && healthBit {
+			t.Fatalf("collector health subscribed with mask %v", mask)
+		}
+	}
+	if registryHas(t, reg, "tailwatch_collector_impaired") {
+		t.Fatal("--once registered tailwatch_collector_impaired")
+	}
+}
+
+func TestEnabledCollectorHealthWatch(t *testing.T) {
+	t.Parallel()
+	var cfg Config
+	cfg.Targets = []Target{*alertTarget("nas", "icmp")}
+	reg := prometheus.NewRegistry()
+	var mu sync.Mutex
+	var masks []ipn.NotifyWatchOpt
+	ctx, cancel := context.WithCancel(context.Background())
+	a := healthWatchApp(t, &cfg, reg, false, func(ctx context.Context, mask ipn.NotifyWatchOpt) (ipnWatch, error) {
+		mu.Lock()
+		masks = append(masks, mask)
+		mu.Unlock()
+		stateBit, healthBit := healthWatchBits(mask)
+		if stateBit && healthBit {
+			return impairingBus(ctx)
+		}
+		return runningBus(ctx, mask)
+	})
+	runtime := a.startCollectors(ctx, nil)
+	t.Cleanup(func() {
+		cancel()
+		runtime.pool.shutdown()
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	var (
+		value      float64
+		registered bool
+		state      State
+	)
+	for {
+		value, registered = gaugeValue(t, reg, "tailwatch_collector_impaired")
+		state = gotState(a.alerts, "nas")
+		if registered && value == 1 && state == StateSuppressed {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	mu.Lock()
+	gotMasks := append([]ipn.NotifyWatchOpt(nil), masks...)
+	mu.Unlock()
+	sawHealthWatch := false
+	for _, mask := range gotMasks {
+		stateBit, healthBit := healthWatchBits(mask)
+		if stateBit && healthBit {
+			sawHealthWatch = true
+			break
+		}
+	}
+	if !sawHealthWatch {
+		t.Errorf("no subscription set both NotifyInitialState and NotifyInitialHealthState in %v", gotMasks)
+	}
+	if !registered || value != 1 {
+		t.Errorf("tailwatch_collector_impaired registered=%v value=%v", registered, value)
+	}
+	if state != StateSuppressed {
+		t.Errorf("nas %s, want SUPPRESSED", state)
+	}
+}
+
+// healthWatchBits reports the two IPN bus bits the collector health watch
+// must request. Callers compare these literals rather than selfHealthWatchMask.
+func healthWatchBits(mask ipn.NotifyWatchOpt) (bool, bool) {
+	return mask&ipn.NotifyInitialState != 0, mask&ipn.NotifyInitialHealthState != 0
+}
+
+func impairingBus(ctx context.Context) (ipnWatch, error) {
+	stopped := ipn.Stopped
+	ch := make(chan watchResult, 1)
+	ch <- watchResult{
+		n: ipn.Notify{
+			State:  &stopped,
+			Health: &health.State{Warnings: nil},
+		},
+		err: nil,
+	}
+	go func() {
+		<-ctx.Done()
+		ch <- watchResult{n: ipn.Notify{}, err: ctx.Err()}
+	}()
+	return &ctlWatch{ch: ch}, nil
+}
+
+func gaugeValue(t *testing.T, reg *prometheus.Registry, name string) (float64, bool) {
+	t.Helper()
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() != name {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			if g := metric.GetGauge(); g != nil {
+				return g.GetValue(), true
+			}
+		}
+		return 0, true
+	}
+	return 0, false
+}
+
+func healthWatchApp(
+	t *testing.T,
+	cfg *Config,
+	reg *prometheus.Registry,
+	once bool,
+	watch func(context.Context, ipn.NotifyWatchOpt) (ipnWatch, error),
+) *app {
+	t.Helper()
+	return &app{
+		cfg:      cfg,
+		env:      new(fakeEnv),
+		log:      slog.New(slog.DiscardHandler),
+		clock:    tstime.StdClock{},
+		pub:      newPublisher(),
+		stdout:   nil,
+		socket:   "",
+		listen:   "",
+		ui:       false,
+		once:     once,
+		dynamic:  nil,
+		uiRoutes: nil,
+		registry: nil,
+		resolver: nil,
+		presence: nil,
+		class:    nil,
+		learner:  nil,
+		alerts:   nil,
+		notify:   nil,
+		metrics:  reg,
+		collector: CollectorInfo{
+			Name:        "",
+			TailscaleIP: "",
+		},
+		watch:   watch,
+		probeMu: sync.Mutex{},
+		probes:  nil,
+	}
+}
+
+func registryHas(t *testing.T, reg *prometheus.Registry, name string) bool {
+	t.Helper()
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() == name {
+			return true
+		}
+	}
+	return false
 }
 
 //nolint:gocognit // Independent CLI scenarios keep their setup next to the assertions.
@@ -1024,6 +1262,8 @@ func fakeTailscaled(t *testing.T, st *ipnstate.Status, prefs *ipn.Prefs) (string
 		case r.URL.Path == "/localapi/v0/prefs":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(prefsBody)
+		case strings.HasPrefix(r.URL.Path, "/localapi/v0/watch-ipn-bus"):
+			serveRunningBus(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1034,6 +1274,25 @@ func fakeTailscaled(t *testing.T, st *ipnstate.Status, prefs *ipn.Prefs) (string
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 	}
+}
+
+func serveRunningBus(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "not a flusher", http.StatusInternalServerError)
+		return
+	}
+	running := ipn.Running
+	w.Header().Set("Content-Type", "application/json")
+	err := json.NewEncoder(w).Encode(&ipn.Notify{
+		State:  &running,
+		Health: &health.State{Warnings: nil},
+	})
+	if err != nil {
+		return
+	}
+	flusher.Flush()
+	<-r.Context().Done()
 }
 
 func writeCfg(t *testing.T, src string) string {

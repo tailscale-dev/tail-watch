@@ -81,6 +81,20 @@ See [Incidents and queues](../explanation/incidents-and-queues.md).
 | --- | --- | --- | --- |
 | `tailwatch_heartbeat_failures_total` | counter | | Heartbeat pings that failed. Registered only when `heartbeat` is configured. |
 
+## Collector health series
+
+Registered while the collector watches its own tailscaled. Local-only mode and
+`--once` do not export them. Which conditions count as impaired is in
+[Alert state](../explanation/alert-state.md).
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `tailwatch_collector_impaired` | gauge | | `1` while the collector is effectively impaired, otherwise `0`. |
+| `tailwatch_tailscaled_state` | gauge | `state` | `1` for the current tailscaled state and `0` for the others. One series for each state name (`NoState`, `InUseOtherUser`, `NeedsLogin`, `NeedsMachineAuth`, `Stopped`, `Starting`, `Running`) and for `Unreachable`. |
+| `tailwatch_tailscaled_health_warning` | gauge | `warnable` | `1` while tailscaled reports that warning. One series for each impairing code (`network-status`, `no-derp-home`, `login-state`, `wantrunning-false`, `warming-up`) and each watched code (`not-in-map-poll`, `mapresponse-timeout`, `no-derp-connection`), created at `0`. |
+
+Every label set exists from startup, so an absent warning reads `0`.
+
 ## Suggested alerts
 
 ```yaml
@@ -91,7 +105,12 @@ See [Incidents and queues](../explanation/incidents-and-queues.md).
 - alert: TargetDownQuorum
   expr: count by (target) (tailwatch_target_state == 2) >= 2
   for: 1m
+- alert: TailWatchCollectorImpaired
+  expr: tailwatch_collector_impaired == 1
+  for: 1m
 ```
 
 The first two mean an alert did not get out. The third pages only when two
-collectors agree that a target is down.
+collectors agree that a target is down. The fourth pages when this collector
+has been impaired for a minute. The gauge is already `1` at the start of the
+impairment.

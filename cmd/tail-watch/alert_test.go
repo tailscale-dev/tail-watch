@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
+	"tailscale.com/health"
 	"tailscale.com/ipn"
 	"tailscale.com/tstest"
 	"tailscale.com/tstime"
@@ -946,6 +947,21 @@ func TestTopologyWithoutCheck(t *testing.T) {
 	tr.expectQuiet(t, 1)
 }
 
+// runningBus reports tailscaled Running with no warnings, then blocks until ctx ends.
+func runningBus(ctx context.Context, _ ipn.NotifyWatchOpt) (ipnWatch, error) {
+	running := ipn.Running
+	ch := make(chan watchResult, 1)
+	ch <- watchResult{
+		n:   ipn.Notify{State: &running, Health: &health.State{Warnings: nil}},
+		err: nil,
+	}
+	go func() {
+		<-ctx.Done()
+		ch <- watchResult{n: ipn.Notify{}, err: ctx.Err()}
+	}()
+	return &ctlWatch{ch: ch}, nil
+}
+
 func TestAlerterWiring(t *testing.T) {
 	t.Parallel()
 	target := alertTarget("nas", "icmp")
@@ -956,29 +972,30 @@ func TestAlerterWiring(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	reg := prometheus.NewRegistry()
 	app := &app{
-		cfg:      &cfg,
-		env:      new(fakeEnv),
-		log:      slog.New(slog.DiscardHandler),
-		clock:    tstime.StdClock{},
-		pub:      newPublisher(),
-		metrics:  reg,
-		stdout:   nil,
-		socket:   "",
-		listen:   "",
-		ui:       false,
-		dynamic:  nil,
-		uiRoutes: nil,
-		registry: nil,
-		resolver: nil,
-		presence: nil,
-		class:    nil,
-		learner:  nil,
-		alerts:   nil,
-		probeMu:  sync.Mutex{},
-		probes:   nil,
-		watch: func(context.Context, ipn.NotifyWatchOpt) (ipnWatch, error) {
-			return nil, errors.New("stopped")
-		}, notify: nil, collector: CollectorInfo{Name: "", TailscaleIP: ""},
+		cfg:       &cfg,
+		env:       new(fakeEnv),
+		log:       slog.New(slog.DiscardHandler),
+		clock:     tstime.StdClock{},
+		pub:       newPublisher(),
+		metrics:   reg,
+		stdout:    nil,
+		socket:    "",
+		listen:    "",
+		ui:        false,
+		once:      false,
+		dynamic:   nil,
+		uiRoutes:  nil,
+		registry:  nil,
+		resolver:  nil,
+		presence:  nil,
+		class:     nil,
+		learner:   nil,
+		alerts:    nil,
+		probeMu:   sync.Mutex{},
+		probes:    nil,
+		watch:     runningBus,
+		notify:    nil,
+		collector: CollectorInfo{Name: "", TailscaleIP: ""},
 	}
 	runtime := app.startCollectors(ctx, nil)
 	t.Cleanup(func() {

@@ -17,6 +17,8 @@ not know. Fields that do not apply are omitted, never sent as `null`.
 | `target.recovered` | The severity of the down it resolves | A target with an open incident returns to `UP`, the target is removed, or the incident escalates. |
 | `target.flapping` | `warn` | A target crosses `flap_limit` state changes within `flap_window`. |
 | `collector.started` | `info` | Once, after every target and check has a first result. |
+| `collector.impaired` | `page` | The collector's own tailscaled has been impaired for one minute. |
+| `collector.recovered` | The severity of the `collector.impaired` it ends, which is `page` | An announced impairment ends. |
 | `test` | `info` | Only from `tail-watch notify-test`. |
 | `target.degraded` | | Reserved. Never sent in this version. |
 
@@ -27,8 +29,10 @@ failing at startup produces one `target.down`.
 A target that names a route takes that route's severity for `target.down`.
 `target.flapping` stays `warn`. `target.recovered` keeps the severity recorded
 on its down, so a route edit during the incident does not change the recovery.
-`collector.started` and `test` ignore routes. The route name is not a payload
-field.
+`collector.started`, `collector.impaired`, `collector.recovered` and `test`
+ignore routes. The route name is not a payload field. `collector.impaired`
+and `collector.recovered` also ignore `match`. `events` and `min_severity`
+still apply, and neither event opens an incident.
 
 A `tls:` or `key-expiry` check can set its own severity, such as `tls:443|3d|page`
 or `key-expiry:3d|page`, which applies when the unexpired leaf or node key expires
@@ -63,22 +67,30 @@ drops to a lower severity before the target recovers.
 | `target.implicit` | boolean | when true | The target is a router tail-watch learned, not one from the config. |
 | `check` | string | target events | The check that failed, such as `tcp:445`. |
 | `layer` | string | down, flapping | Failure layer: `unrouted`, `control`, `tunnel`, `lan`, or `service`. |
-| `error` | string | target events | The error from the failing check. |
-| `since` | string | target events | When the target's outage began, RFC 3339 UTC. |
+| `error` | string | target events; `collector.impaired` and `collector.recovered` | The failing check, or the impairing conditions joined with `;` and a space. |
+| `since` | string | target events; `collector.impaired` and `collector.recovered` | When the target's outage or the impairment began, RFC 3339 UTC. |
 | `failures` | integer | target events | Consecutive failures that opened the incident. |
 | `path` | object | when known | How the latest probe reached the target. |
 | `path.kind` | string | when known | `direct`, `derp`, or `peer_relay`. |
 | `path.endpoint` | string | direct paths | Remote UDP endpoint, `ip:port`. |
 | `path.derp_region` | string | derp paths | DERP region code. |
 | `path.latency_ms` | integer | when measured | Latency in milliseconds. |
-| `dependents` | array of strings | down, recovered | Targets suppressed behind this one. Empty array when none. |
-| `duration_seconds` | integer | recovered | Seconds from `since` to the recovery. |
+| `dependents` | array of strings | down, recovered; collector impairment | Targets suppressed behind this one, or held while the collector is impaired. Empty array when none. |
+| `duration_seconds` | integer | `target.recovered`; `collector.recovered` | Seconds from `since` to the recovery. |
 | `down_event_id` | string | recovered | The `id` of the `target.down` it resolves. |
 | `reason` | string | recovered, when set | `removed` when the target was deleted or edited while `DOWN`, rather than recovered. `escalated` when a higher-severity `target.down` replaced the incident. |
+| `tailscaled` | object | `collector.impaired` and `collector.recovered` | The tailscaled conditions named by `error`. |
+| `tailscaled.state` | string | those collector events | Backend state name, or `Unreachable` when the LocalAPI bus is down. |
+| `tailscaled.warnings` | array of strings | those collector events | Impairing warning codes, sorted. Empty array when none. |
 
 `collector.started` and `test` carry only `version`, `id`, `type`, `severity`,
-`time`, `collector`, and `late` when applicable. `target.recovered` has no `layer`.
-`target.flapping` has no `dependents`.
+`time`, `collector`, and `late` when applicable. `collector.impaired` and
+`collector.recovered` carry no target fields. `collector.recovered` repeats
+`since`, `error` and `tailscaled`, and adds `duration_seconds`. On those
+events, `error` is `LocalAPI unreachable` when the bus is down, otherwise
+`tailscaled state <State>` when the state is not `Running`, then
+`health warning <code>` for each impairing warning sorted by code.
+`target.recovered` has no `layer`. `target.flapping` has no `dependents`.
 
 ## Examples
 
@@ -160,6 +172,66 @@ When the target was removed instead of recovering, the event also carries
 `"reason": "removed"`. When the incident escalated, it carries
 `"reason": "escalated"`, and the next `target.down` for the target is the
 higher-severity incident.
+
+### `collector.impaired`
+
+```json
+{
+  "version": 1,
+  "id": "evt_01JAB3K9T6M4X2Q8R7N5W0YZCQ",
+  "type": "collector.impaired",
+  "severity": "page",
+  "time": "2026-04-02T14:03:11Z",
+  "collector": {
+    "name": "monitor-nyc",
+    "tailscale_ip": "100.101.102.103"
+  },
+  "error": "tailscaled state NeedsLogin; health warning login-state",
+  "since": "2026-04-02T14:02:11Z",
+  "dependents": [
+    "nyc-nas",
+    "nyc-router"
+  ],
+  "tailscaled": {
+    "state": "NeedsLogin",
+    "warnings": [
+      "login-state"
+    ]
+  }
+}
+```
+
+### `collector.recovered`
+
+```json
+{
+  "version": 1,
+  "id": "evt_01JAB3K9T6M4X2Q8R7N5W0YZCR",
+  "type": "collector.recovered",
+  "severity": "page",
+  "time": "2026-04-02T14:22:11Z",
+  "collector": {
+    "name": "monitor-nyc",
+    "tailscale_ip": "100.101.102.103"
+  },
+  "error": "tailscaled state NeedsLogin; health warning login-state",
+  "since": "2026-04-02T14:02:11Z",
+  "dependents": [
+    "nyc-nas",
+    "nyc-router"
+  ],
+  "duration_seconds": 1200,
+  "tailscaled": {
+    "state": "NeedsLogin",
+    "warnings": [
+      "login-state"
+    ]
+  }
+}
+```
+
+`dependents` on the recovery lists the targets released for a recheck.
+`duration_seconds` here is 20 minutes.
 
 ### `collector.started` and `test`
 

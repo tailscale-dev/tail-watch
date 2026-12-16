@@ -69,6 +69,13 @@
   rejecting `local`, `local_only`, and literal non-Tailscale IPs, classifying as
   `unrouted` on missing peer and `control` otherwise, and applying `severityFor`
   only to unexpired keys inside the window.
+- `selfhealth.go` is a separate IPN bus watch for this collector's own
+  tailscaled (`NotifyInitialState|NotifyInitialHealthState` only). It does not
+  disconnect when the state is not `Running`. Effective impairment calls
+  `alerter.SetCollectorImpaired`; the notifier hears it only after a minute.
+  The watch is not started with `collector.local_only` or `--once`. A sink
+  whose `events` list omits `collector.impaired` and `collector.recovered`
+  hears nothing while tailnet targets are held in `SUPPRESSED`.
 - Escalation: while `DOWN`, a check at its threshold whose latest failure outranks the
   trip emits `DOWN -> DOWN` (`alerter.escalate`, the tripping check included). The
   notifier maps a down with an open incident to `mapEscalate`; `escalateLocked` closes the

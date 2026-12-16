@@ -1,0 +1,33 @@
+{
+  "event_action": "trigger",
+  "dedup_key": "tail-watch-collector/monitor-nyc",
+  "payload": {
+    "summary": "monitor-nyc: tailscaled state NeedsLogin; health warning login-state",
+    "source": "monitor-nyc",
+    "severity": "critical",
+    "timestamp": "2026-04-02T14:03:11Z",
+    "component": "tailscaled",
+    "custom_details": {
+      "error": "tailscaled state NeedsLogin; health warning login-state",
+      "since": "2026-04-02T14:02:11Z",
+      "dependents": [
+        "nyc-nas",
+        "nyc-router"
+      ],
+      "event_id": "evt_01JAB3K9T6M4X2Q8R7N5W0YZCQ",
+      "collector": "monitor-nyc",
+      "tailscaled": {
+        "state": "NeedsLogin",
+        "warnings": [
+          "login-state"
+        ]
+      }
+    }
+  },
+  "links": [
+    {
+      "href": "https://monitor-nyc.example.ts.net:9109",
+      "text": "tail-watch monitor"
+    }
+  ]
+}

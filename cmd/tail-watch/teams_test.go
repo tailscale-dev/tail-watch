@@ -131,15 +131,17 @@ func TestTeamsGolden(t *testing.T) {
 	escalated.Check = warnTier
 
 	cases := map[string][]byte{
-		"escalated":      renderTeamsJSON(t, []Event{escalated}, teamsSinkCfg(nil)),
-		"down":           renderTeamsJSON(t, []Event{down}, teamsSinkCfg(nil)),
-		"recovered":      renderTeamsJSON(t, []Event{ev.recovered}, teamsSinkCfg(nil)),
-		"router-14-deps": renderTeamsJSON(t, []Event{ev.router}, teamsSinkCfg(nil)),
-		"flapping":       renderTeamsJSON(t, []Event{ev.flapping}, teamsSinkCfg(nil)),
-		"escape":         renderTeamsJSON(t, []Event{ev.escape}, teamsSinkCfg(nil)),
-		"long-error":     renderTeamsJSON(t, []Event{ev.longError}, teamsSinkCfg(nil)),
-		"status-link":    renderTeamsJSON(t, []Event{down}, linked),
-		"route-mention":  mentionBody,
+		"escalated":           renderTeamsJSON(t, []Event{escalated}, teamsSinkCfg(nil)),
+		"down":                renderTeamsJSON(t, []Event{down}, teamsSinkCfg(nil)),
+		"recovered":           renderTeamsJSON(t, []Event{ev.recovered}, teamsSinkCfg(nil)),
+		"router-14-deps":      renderTeamsJSON(t, []Event{ev.router}, teamsSinkCfg(nil)),
+		"flapping":            renderTeamsJSON(t, []Event{ev.flapping}, teamsSinkCfg(nil)),
+		"escape":              renderTeamsJSON(t, []Event{ev.escape}, teamsSinkCfg(nil)),
+		"long-error":          renderTeamsJSON(t, []Event{ev.longError}, teamsSinkCfg(nil)),
+		"status-link":         renderTeamsJSON(t, []Event{down}, linked),
+		"collector-impaired":  renderTeamsJSON(t, []Event{collectorImpairedSample()}, teamsSinkCfg(nil)),
+		"collector-recovered": renderTeamsJSON(t, []Event{collectorRecoveredSample()}, teamsSinkCfg(nil)),
+		"route-mention":       mentionBody,
 	}
 	for name, raw := range cases {
 		assertGolden(t, filepath.Join("testdata", "teams", name+".json"), raw)
@@ -206,6 +208,46 @@ func TestTeamsGoldenInfoCards(t *testing.T) {
 		if got := firstBlock(t, raw); got.Text != tc.want || got.Color != "" {
 			t.Fatalf("%s headline %+v, want %q with no color", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestTeamsCollectorImpairment(t *testing.T) {
+	t.Parallel()
+	impaired := renderTeamsJSON(t, []Event{collectorImpairedSample()}, teamsSinkCfg(nil))
+	if got := firstBlock(t, impaired); got.Text != "IMPAIRED tail-watch on monitor-nyc" || got.Color != teamsColorDown {
+		t.Fatalf("impaired headline %+v", got)
+	}
+	card := cardText(t, impaired)
+	for _, want := range []string{
+		"tailscaled state NeedsLogin; health warning login-state",
+		"since 14:02 UTC",
+		"2 targets suppressed: nyc-nas, nyc-router",
+	} {
+		if !strings.Contains(card, want) {
+			t.Fatalf("impaired card missing %q: %s", want, card)
+		}
+	}
+	recovered := renderTeamsJSON(t, []Event{collectorRecoveredSample()}, teamsSinkCfg(nil))
+	if got := firstBlock(
+		t,
+		recovered,
+	); got.Text != "RECOVERED tail-watch on monitor-nyc after 20m" ||
+		got.Color != teamsColorRecovered {
+		t.Fatalf("recovered headline %+v", got)
+	}
+	rec := cardText(t, recovered)
+	if !strings.Contains(rec, "2 targets rechecked: nyc-nas, nyc-router") || strings.Contains(rec, "NeedsLogin") {
+		t.Fatalf("recovered card %s", rec)
+	}
+
+	many := collectorImpairedSample()
+	many.Error = "tailscaled state Stopped"
+	many.Dependents = depsPtr(numberedDeps(3))
+	stopped := cardText(t, renderTeamsJSON(t, []Event{many}, teamsSinkCfg(nil)))
+	if !strings.Contains(stopped, "IMPAIRED tail-watch on monitor-nyc") ||
+		!strings.Contains(stopped, "tailscaled state Stopped") ||
+		!strings.Contains(stopped, "3 targets suppressed") {
+		t.Fatalf("stopped card %s", stopped)
 	}
 }
 

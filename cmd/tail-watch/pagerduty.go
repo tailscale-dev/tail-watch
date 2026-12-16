@@ -24,10 +24,12 @@ const (
 	pdDedupHashHex = 16
 	pdMaxErrorLen  = 300
 
-	pdTestPrefix    = "tail-watch-test/"
-	pdDefaultSource = "tail-watch"
-	pdLinkText      = "tail-watch monitor"
-	pdEllipsis      = "…"
+	pdTestPrefix          = "tail-watch-test/"
+	pdCollectorTarget     = "tail-watch-collector"
+	pdComponentTailscaled = "tailscaled"
+	pdDefaultSource       = "tail-watch"
+	pdLinkText            = "tail-watch monitor"
+	pdEllipsis            = "…"
 
 	pdEndpointUS = "https://events.pagerduty.com/v2/enqueue"
 	pdEndpointEU = "https://events.eu.pagerduty.com/v2/enqueue"
@@ -82,17 +84,23 @@ type pdPayload struct {
 }
 
 type pdDetails struct {
-	Address    string   `json:"address,omitempty"`
-	Site       string   `json:"site,omitempty"`
-	Parent     string   `json:"parent,omitempty"`
-	Path       *pdPath  `json:"path,omitempty"`
-	Error      string   `json:"error,omitempty"`
-	Since      string   `json:"since,omitempty"`
-	Failures   int      `json:"failures,omitempty"`
-	Dependents []string `json:"dependents,omitempty"`
-	EventID    string   `json:"event_id,omitempty"`
-	Collector  string   `json:"collector,omitempty"`
-	Implicit   bool     `json:"implicit,omitempty"`
+	Address    string        `json:"address,omitempty"`
+	Site       string        `json:"site,omitempty"`
+	Parent     string        `json:"parent,omitempty"`
+	Path       *pdPath       `json:"path,omitempty"`
+	Error      string        `json:"error,omitempty"`
+	Since      string        `json:"since,omitempty"`
+	Failures   int           `json:"failures,omitempty"`
+	Dependents []string      `json:"dependents,omitempty"`
+	EventID    string        `json:"event_id,omitempty"`
+	Collector  string        `json:"collector,omitempty"`
+	Implicit   bool          `json:"implicit,omitempty"`
+	Tailscaled *pdTailscaled `json:"tailscaled,omitempty"`
+}
+
+type pdTailscaled struct {
+	State    string   `json:"state"`
+	Warnings []string `json:"warnings"`
 }
 
 type pdPath struct {
@@ -125,6 +133,10 @@ func (s *pagerDutySink) pdRequest(ev Event) (pdRequest, error) {
 		return s.triggerRequest(ev), nil
 	case EventRecovered:
 		return resolveRequest(ev), nil
+	case EventImpaired:
+		return s.collectorTrigger(ev), nil
+	case EventCollectorRecovered:
+		return collectorResolve(ev), nil
 	case EventTest:
 		return s.testRequest(ev), nil
 	case EventFlapping, EventDegraded, EventStarted:
@@ -233,6 +245,7 @@ func pagerDutyDetails(ev Event) pdDetails {
 	d := pdDetails{
 		Address: "", Site: "", Parent: "", Path: nil, Error: "", Since: "",
 		Failures: ev.Failures, Dependents: nil, EventID: ev.ID, Collector: ev.Collector.Name, Implicit: false,
+		Tailscaled: nil,
 	}
 	if ev.Target != nil {
 		d.Address = ev.Target.Addr
@@ -258,7 +271,7 @@ func pagerDutyDetails(ev Event) pdDetails {
 func testDetails(ev Event, collector string) pdDetails {
 	return pdDetails{
 		Address: "", Site: "", Parent: "", Path: nil, Error: "", Since: "",
-		Failures: 0, Dependents: nil, EventID: ev.ID, Collector: collector, Implicit: false,
+		Failures: 0, Dependents: nil, EventID: ev.ID, Collector: collector, Implicit: false, Tailscaled: nil,
 	}
 }
 
@@ -267,6 +280,64 @@ func pagerDutyPath(p *EventPath) *pdPath {
 		return nil
 	}
 	return &pdPath{Kind: p.Kind, Endpoint: p.Endpoint, LatencyMS: p.LatencyMS}
+}
+
+func (s *pagerDutySink) collectorTrigger(ev Event) pdRequest {
+	name := pagerDutyCollectorName(ev.Collector.Name)
+	return pdRequest{
+		RoutingKey:  "",
+		EventAction: pdActionTrigger,
+		DedupKey:    pagerDutyDedupKey(pdCollectorTarget, name),
+		Payload:     collectorPayload(ev, name),
+		Links:       s.collectorLinks(),
+	}
+}
+
+func collectorResolve(ev Event) pdRequest {
+	name := pagerDutyCollectorName(ev.Collector.Name)
+	return pdRequest{
+		RoutingKey:  "",
+		EventAction: pdActionResolve,
+		DedupKey:    pagerDutyDedupKey(pdCollectorTarget, name),
+		Payload:     nil,
+		Links:       nil,
+	}
+}
+
+func collectorPayload(ev Event, name string) *pdPayload {
+	details := pagerDutyDetails(ev)
+	details.Tailscaled = pagerDutyTailscaled(ev)
+	return &pdPayload{
+		Summary:       cutSummary(name + ": " + ev.Error),
+		Source:        name,
+		Severity:      pagerDutySeverity(ev.Severity),
+		Timestamp:     pagerDutyTime(ev.Time),
+		Component:     pdComponentTailscaled,
+		Group:         "",
+		Class:         "",
+		CustomDetails: details,
+	}
+}
+
+func pagerDutyTailscaled(ev Event) *pdTailscaled {
+	if ev.Tailscaled == nil {
+		return &pdTailscaled{State: "", Warnings: []string{}}
+	}
+	warnings := ev.Tailscaled.Warnings
+	if warnings == nil {
+		warnings = []string{}
+	}
+	return &pdTailscaled{State: ev.Tailscaled.State, Warnings: warnings}
+}
+
+func (s *pagerDutySink) collectorLinks() []pdLink {
+	if s.cfg.StatusURL == "" {
+		return nil
+	}
+	return []pdLink{{
+		Href: strings.TrimRight(s.cfg.StatusURL, "/"),
+		Text: pdLinkText,
+	}}
 }
 
 func (s *pagerDutySink) links(ev Event) []pdLink {

@@ -6,6 +6,12 @@
 
 ### Added
 
+- The collector watches its own tailscaled. While that daemon is unreachable,
+  not `Running`, or reporting an impairing health warning, tailnet targets are
+  suppressed and one `collector.impaired` alert replaces a page per target.
+  `collector.recovered` is sent when an announced impairment ends. Targets on
+  `network: local` are unaffected. See
+  [Alert state](docs/explanation/alert-state.md).
 - A `pagerduty` sink opens a PagerDuty alert through the Events API v2 on
   `target.down` and resolves it on `target.recovered`, with `dedup_key`
   `<target>/<check>`. The integration key comes from `routing_key_env`,
@@ -45,6 +51,9 @@
   volume mounted there takes the same mode.
 - `examples/compose.yaml` mounts a `tail-watch-state` volume at `/var/lib/tail-watch`, so
   open incidents, disk queues, and UI monitors and routes survive a restart.
+- A sink whose `events` list omits `collector.impaired` and `collector.recovered`
+  hears nothing while the collector is impaired. Add both events to that list.
+  See [Configuration](docs/reference/config.md).
 
 ### Fixed
 

@@ -385,6 +385,33 @@ func (n *notifier) watchFirstRound(ctx context.Context) {
 	n.wakeLocked()
 }
 
+// collectorImpaired enqueues one collector.impaired event. The event has no
+// target, so it opens no incident and routes and match do not apply.
+func (n *notifier) collectorImpaired(since time.Time, errText, state string, warnings, deps []string) {
+	n.enqueueCollector(func(id string, at time.Time) Event {
+		return newCollectorImpairedEvent(id, n.cfg.Collector, at, since, errText, state, warnings, deps)
+	})
+}
+
+// collectorRecovered enqueues the collector.recovered that ends an announced impairment.
+func (n *notifier) collectorRecovered(since time.Time, errText, state string, warnings, deps []string) {
+	n.enqueueCollector(func(id string, at time.Time) Event {
+		return newCollectorRecoveredEvent(id, n.cfg.Collector, at, since, errText, state, warnings, deps)
+	})
+}
+
+func (n *notifier) enqueueCollector(build func(id string, at time.Time) Event) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	id, ok := n.newIDLocked(prefixEvent)
+	if !ok {
+		return
+	}
+	n.enqueueLocked(build(id, n.clock.Now()))
+	n.commitLocked()
+	n.wakeLocked()
+}
+
 // commitLocked persists the book. On failure the in-memory state stays
 // authoritative, delivery continues, and the full state is retried later.
 func (n *notifier) commitLocked() {

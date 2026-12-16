@@ -100,27 +100,34 @@ type EventPath struct {
 	LatencyMS  *int64 `json:"latency_ms,omitempty"`
 }
 
+// EventTailscaled is the collector's own tailscaled when an impairment is reported.
+type EventTailscaled struct {
+	State    string   `json:"state"`
+	Warnings []string `json:"warnings"`
+}
+
 // Event is the version 1 notification payload. Changes within version 1 only
 // add fields.
 type Event struct {
-	Version         int           `json:"version"`
-	ID              string        `json:"id"`
-	Type            EventType     `json:"type"`
-	Severity        Severity      `json:"severity"`
-	Time            stamp         `json:"time"`
-	Late            bool          `json:"late,omitempty"`
-	Collector       CollectorInfo `json:"collector"`
-	Target          *EventTarget  `json:"target,omitempty"`
-	Check           string        `json:"check,omitempty"`
-	Layer           string        `json:"layer,omitempty"`
-	Error           string        `json:"error,omitempty"`
-	Since           *stamp        `json:"since,omitempty"`
-	Failures        int           `json:"failures,omitempty"`
-	Path            *EventPath    `json:"path,omitempty"`
-	Dependents      *[]string     `json:"dependents,omitempty"`
-	DurationSeconds *int64        `json:"duration_seconds,omitempty"`
-	DownEventID     string        `json:"down_event_id,omitempty"`
-	Reason          string        `json:"reason,omitempty"`
+	Version         int              `json:"version"`
+	ID              string           `json:"id"`
+	Type            EventType        `json:"type"`
+	Severity        Severity         `json:"severity"`
+	Time            stamp            `json:"time"`
+	Late            bool             `json:"late,omitempty"`
+	Collector       CollectorInfo    `json:"collector"`
+	Target          *EventTarget     `json:"target,omitempty"`
+	Check           string           `json:"check,omitempty"`
+	Layer           string           `json:"layer,omitempty"`
+	Error           string           `json:"error,omitempty"`
+	Since           *stamp           `json:"since,omitempty"`
+	Failures        int              `json:"failures,omitempty"`
+	Path            *EventPath       `json:"path,omitempty"`
+	Dependents      *[]string        `json:"dependents,omitempty"`
+	DurationSeconds *int64           `json:"duration_seconds,omitempty"`
+	DownEventID     string           `json:"down_event_id,omitempty"`
+	Reason          string           `json:"reason,omitempty"`
+	Tailscaled      *EventTailscaled `json:"tailscaled,omitempty"`
 }
 
 func depsPtr(d []string) *[]string {
@@ -167,7 +174,7 @@ func baseEvent(id string, typ EventType, sev Severity, at time.Time, col Collect
 	return Event{
 		Version: eventVersion, ID: id, Type: typ, Severity: sev, Time: stamp(at), Late: false,
 		Collector: col, Target: nil, Check: "", Layer: "", Error: "", Since: nil, Failures: 0,
-		Path: nil, Dependents: nil, DurationSeconds: nil, DownEventID: "", Reason: "",
+		Path: nil, Dependents: nil, DurationSeconds: nil, DownEventID: "", Reason: "", Tailscaled: nil,
 	}
 }
 
@@ -287,6 +294,44 @@ func newStartedEvent(id string, col CollectorInfo, at time.Time) Event {
 
 func newTestEvent(id string, col CollectorInfo, at time.Time) Event {
 	return baseEvent(id, EventTest, SeverityInfo, at, col)
+}
+
+// newCollectorImpairedEvent builds a collector.impaired payload. It names no
+// target. warnings and deps are copied; a nil list is an empty array.
+func newCollectorImpairedEvent(
+	id string, col CollectorInfo, at, since time.Time, errText, state string, warnings, deps []string,
+) Event {
+	return collectorEvent(id, EventImpaired, col, at, since, errText, state, warnings, deps)
+}
+
+// newCollectorRecoveredEvent builds the collector.recovered that ends an
+// announced impairment. duration_seconds is measured from since.
+func newCollectorRecoveredEvent(
+	id string, col CollectorInfo, at, since time.Time, errText, state string, warnings, deps []string,
+) Event {
+	ev := collectorEvent(id, EventCollectorRecovered, col, at, since, errText, state, warnings, deps)
+	secs := max(int64(at.Sub(since).Seconds()), 0)
+	ev.DurationSeconds = &secs
+	return ev
+}
+
+func collectorEvent(
+	id string, typ EventType, col CollectorInfo, at, since time.Time, errText, state string, warnings, deps []string,
+) Event {
+	ev := baseEvent(id, typ, SeverityPage, at, col)
+	ev.Error = errText
+	ev.Since = stampPtr(since)
+	ev.Dependents = depsPtr(deps)
+	ev.Tailscaled = eventTailscaled(state, warnings)
+	return ev
+}
+
+func eventTailscaled(state string, warnings []string) *EventTailscaled {
+	out := slices.Clone(warnings)
+	if out == nil {
+		out = []string{}
+	}
+	return &EventTailscaled{State: state, Warnings: out}
 }
 
 // mapKind is what a transition means for the incident book.

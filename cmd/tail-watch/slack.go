@@ -22,6 +22,7 @@ const (
 	slackInfoMarker    = ":information_source:"
 	slackTestMarker    = ":test_tube:"
 	slackTargetsBehind = "and %d targets behind it"
+	moreNamesMark      = ", …"
 )
 
 // slackSink posts Block Kit messages to an incoming webhook.
@@ -181,6 +182,16 @@ func slackLine(ev Event, statusURL string) (string, string) {
 	case EventTest:
 		line := fmt.Sprintf("%s tail-watch test notification from %s", slackTestMarker, slackEscape(ev.Collector.Name))
 		return line, line
+	case EventImpaired:
+		return slackCollector(ev, fmt.Sprintf(
+			"%s IMPAIRED tail-watch on %s: %s",
+			slackRedCircle, slackEscape(ev.Collector.Name), slackEscape(truncate(ev.Error, slackMaxErrorLen)),
+		), "suppressed", true)
+	case EventCollectorRecovered:
+		return slackCollector(ev, fmt.Sprintf(
+			"%s RECOVERED tail-watch on %s after %s",
+			slackGreenCircle, slackEscape(ev.Collector.Name), humanDuration(secondsOf(ev.DurationSeconds)),
+		), "rechecked", false)
 	case EventDegraded:
 		fallthrough
 	default:
@@ -211,6 +222,40 @@ func removedNote(ev Event) string {
 		return " (target removed)"
 	}
 	return ""
+}
+
+func slackCollector(ev Event, head, depVerb string, withSince bool) (string, string) {
+	lines := []string{head}
+	if withSince && ev.Since != nil {
+		lines = append(lines, "since "+ev.Since.Time().UTC().Format(slackClockLayout))
+	}
+	if ev.Dependents != nil {
+		if dep := dependentLine(*ev.Dependents, depVerb, slackMaxDeps, slackEscape); dep != "" {
+			lines = append(lines, dep)
+		}
+	}
+	text := strings.Join(lines, "\n")
+	return text, text
+}
+
+// dependentLine renders "N targets <verb>" and up to maxShown names.
+func dependentLine(deps []string, verb string, maxShown int, escape func(string) string) string {
+	if len(deps) == 0 {
+		return ""
+	}
+	shown := deps
+	if len(shown) > maxShown {
+		shown = shown[:maxShown]
+	}
+	names := make([]string, len(shown))
+	for i, name := range shown {
+		names[i] = escape(name)
+	}
+	line := fmt.Sprintf("%d targets %s: %s", len(deps), verb, strings.Join(names, ", "))
+	if len(deps) > len(shown) {
+		line += moreNamesMark
+	}
+	return line
 }
 
 func secondsOf(p *int64) int64 {
@@ -265,7 +310,7 @@ func slackDown(ev Event, link, name string) (string, string) {
 		}
 		line := fmt.Sprintf(slackTargetsBehind, len(deps)) + ": " + slackEscape(strings.Join(shown, ", "))
 		if len(deps) > len(shown) {
-			line += ", …"
+			line += moreNamesMark
 		}
 		lines = append(lines, line)
 	}
