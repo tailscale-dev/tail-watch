@@ -101,6 +101,9 @@ Behavior:
   part therefore cannot contain `|`. On a target with `http_headers` the
   excerpt is withheld, because the server may echo a header value:
   `body missing "<text>" (excerpt withheld: target sends http_headers)`.
+  On a target with `http_headers`, an error raised after the request was
+  sent (for example a malformed `Location`) is reported as
+  `response error withheld: target sends http_headers`.
 - Opens a new connection for every run, ignores `HTTP_PROXY` and related
   environment variables, and verifies TLS certificates.
 - With `insecure_tls: true` on the target, certificate verification is skipped
@@ -111,7 +114,9 @@ Behavior:
   host. A header name is rejected when
   its lowercase form contains `auth`, `cookie`, `token`, `secret`, `passw`,
   `key`, `session` or `credential` (so `X-Monkey` is rejected because it
-  contains `key`), when the value is empty, when its canonical name
+  contains `key`), when the value is empty or only spaces and tabs, when
+  the value has leading or trailing spaces or tabs, when a `Host` value is
+  not `host` or `host:port` with a port from 1 to 65535, when its canonical name
   duplicates another header, when it is a framing header
   (`Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`,
   `Proxy-Connection`, `TE`, `Trailer`, `Upgrade`, `Expect`), or when it

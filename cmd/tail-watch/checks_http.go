@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/http/httpguts"
@@ -110,6 +112,40 @@ func httpBodyFailure(text string, body []byte, t *Target) *httpBodyError {
 		body = body[:httpExcerpt]
 	}
 	return &httpBodyError{text: text, excerpt: string(body), withheld: false}
+}
+
+// httpResponseWithheldError hides a response error that can quote an
+// http_headers value. Unwrap keeps the original for classification.
+type httpResponseWithheldError struct {
+	err error
+}
+
+func (e *httpResponseWithheldError) Error() string {
+	return "response error withheld: target sends http_headers"
+}
+
+func (e *httpResponseWithheldError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
+func withholdAfterHeaders(req *http.Request, t *Target) (*http.Request, func(error) error) {
+	keep := func(err error) error { return err }
+	if req == nil || t == nil || len(t.HTTPHeaders) == 0 {
+		return req, keep
+	}
+	var wrote atomic.Bool
+	trace := new(httptrace.ClientTrace)
+	trace.WroteHeaders = func() { wrote.Store(true) }
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+	return req, func(err error) error {
+		if err == nil || !wrote.Load() {
+			return err
+		}
+		return &httpResponseWithheldError{err: err}
+	}
 }
 
 // parseHTTPCheck parses an http: check. A remainder that starts with http:// or
@@ -267,10 +303,11 @@ func (c httpCheck) Run(ctx context.Context, env netEnv, t *Target) (Result, erro
 		return res, err
 	}
 	applyHTTPHeaders(req, t)
+	req, hide := withholdAfterHeaders(req, t)
 	resp, err := client.Do(req)
 	res.Latency = time.Since(start)
 	if err != nil {
-		err = classifyProbeErr(err, false)
+		err = classifyProbeErr(hide(err), false)
 		res.Err = err
 		return res, err
 	}
@@ -339,8 +376,12 @@ func httpHeaderProblem(name, value string, seen map[string]string) string {
 	if !httpguts.ValidHeaderFieldName(name) {
 		return fmt.Sprintf("header name %q is invalid", name)
 	}
-	if value == "" {
+	trimmed := strings.Trim(value, " \t")
+	if trimmed == "" {
 		return fmt.Sprintf("header %q has an empty value", name)
+	}
+	if trimmed != value {
+		return fmt.Sprintf("header %q has leading or trailing whitespace", name)
 	}
 	if !httpguts.ValidHeaderFieldValue(value) {
 		return fmt.Sprintf("header %q has an invalid value", name)
@@ -352,7 +393,7 @@ func httpHeaderProblem(name, value string, seen map[string]string) string {
 		)
 	}
 	canon := http.CanonicalHeaderKey(name)
-	if canon == "Host" && (strings.Contains(value, " ") || !httpguts.ValidHostHeader(value)) {
+	if canon == "Host" && !validHTTPHost(value) {
 		return fmt.Sprintf("header %q is not a valid host", name)
 	}
 	if prev, ok := seen[canon]; ok {
@@ -371,6 +412,21 @@ func httpHeaderProblem(name, value string, seen map[string]string) string {
 		return fmt.Sprintf("header %q is a framing header", name)
 	}
 	return ""
+}
+
+func validHTTPHost(value string) bool {
+	if strings.Contains(value, " ") || !httpguts.ValidHostHeader(value) {
+		return false
+	}
+	u, err := url.Parse("http://" + value)
+	if err != nil || u.Host != value || u.Hostname() == "" || u.User != nil {
+		return false
+	}
+	if u.Port() == "" {
+		return true
+	}
+	_, err = parsePort(u.Port(), "host")
+	return err == nil
 }
 
 func credentialHeader(lowerName string) bool {

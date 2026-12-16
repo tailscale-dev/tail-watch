@@ -32,6 +32,9 @@
   accepts the caller as editor. A `body missing` error on a target with
   `http_headers` carries no body excerpt; substring redaction of echoed values was
   tried and leaked (nested, overlapping, cut at the read limit), so do not bring it back.
+  A `client.Do` error after `WroteHeaders` on such a target is
+  `response error withheld: target sends http_headers` (`Unwrap` is the original);
+  a dial or TLS error, before the headers were written, is unchanged.
 - The monitor UI is off unless `--ui` or `collector.ui`: `dynamic.go` (`targets.json`
   store and startup merge), `monitor_api.go` (manager and handlers, one mutex,
   persist then apply), `monitor_routes.go` (route create, replace and delete,

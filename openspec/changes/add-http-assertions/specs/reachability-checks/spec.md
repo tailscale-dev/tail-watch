@@ -139,6 +139,14 @@ target with `http_headers` SHALL carry no body excerpt.
 - **WHEN** a target without `http_headers` fails a body text check
 - **THEN** the error still carries the first 300 bytes of the body
 
+#### Scenario: Response error withheld for a target with headers
+
+- **WHEN** a target sets `http_headers` and the server answers with a `Location` that
+  echoes a header value and does not parse
+- **THEN** the error is `response error withheld: target sends http_headers`; an error
+  raised before the request headers were sent, or on a target without headers, is
+  reported unchanged
+
 ### Requirement: HTTP header restrictions
 
 Loading SHALL reject an `http_headers` entry with an invalid name, an empty or invalid
@@ -152,6 +160,17 @@ target with no `http:` check.
 - **WHEN** a target sets `http_headers: {Authorization: Bearer abc}`
 - **THEN** loading fails with an error naming the target and `Authorization` and not
   containing `Bearer abc`
+
+#### Scenario: Malformed Host authority rejected
+
+- **WHEN** a target sets `http_headers: {Host: "admin.internal:notaport"}`
+- **THEN** loading fails with an error naming the target and `Host`
+
+#### Scenario: Value with surrounding whitespace rejected
+
+- **WHEN** a target sets `http_headers: {X-Tail-Watch-Probe: " [redacted] "}`
+- **THEN** loading fails with an error naming the target and `X-Tail-Watch-Probe`, since
+  the client would send the value trimmed
 
 #### Scenario: Invalid Host value rejected
 

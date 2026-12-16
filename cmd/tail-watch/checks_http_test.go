@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestHTTPLegacyParse(t *testing.T) {
@@ -217,6 +219,36 @@ func TestHTTPStatusSet(t *testing.T) {
 	})
 }
 
+func TestHTTPStatusClasses(t *testing.T) {
+	t.Parallel()
+	srv := httpCodeServer(t, new(atomic.Int32))
+	host := httpHost(t, srv.URL)
+	cases := []struct {
+		class  string
+		accept int
+		reject int
+	}{
+		{class: "2xx", accept: 204, reject: 404},
+		{class: "3xx", accept: 302, reject: 200},
+		{class: "4xx", accept: 404, reject: 302},
+		{class: "5xx", accept: 599, reject: 404},
+	}
+	for _, tt := range cases {
+		t.Run(tt.class, func(t *testing.T) {
+			t.Parallel()
+			raw := "http:status=" + tt.class + " " + srv.URL
+			if msg, err := runHTTP(t, host, fmt.Sprintf("%s/code/%d", raw, tt.accept)); err != nil {
+				t.Fatal(msg)
+			}
+			msg, err := runHTTP(t, host, fmt.Sprintf("%s/code/%d", raw, tt.reject))
+			want := fmt.Sprintf("HTTP status %d, want %s", tt.reject, tt.class)
+			if msg != want {
+				t.Fatalf("%v", err)
+			}
+		})
+	}
+}
+
 func httpCodeServer(t *testing.T, landed *atomic.Int32) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -356,6 +388,96 @@ func TestHTTPBodyExcerpt(t *testing.T) {
 	}
 }
 
+func TestHTTPResponseErrorWithheld(t *testing.T) {
+	t.Parallel()
+	const secret = "echoed-probe-value"
+	const withheld = "response error withheld: target sends http_headers"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "http://x/%zz"+r.Header.Get("X-Tail-Watch-Probe"))
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+	raw := "http:" + srv.URL + "/v"
+	chk := mustHTTP(t, raw)
+	host := httpHost(t, srv.URL)
+	headers := []httpHeader{{Name: "X-Tail-Watch-Probe", Value: secret}}
+
+	t.Run("malformed location", func(t *testing.T) {
+		t.Parallel()
+		_, err := chk.Run(context.Background(), new(fakeEnv), testTarget(host, headers))
+		if err == nil || err.Error() != withheld || strings.Contains(err.Error(), secret) {
+			t.Fatalf("error %v", err)
+		}
+		inner := errors.Unwrap(err)
+		if inner == nil || !strings.Contains(inner.Error(), secret) ||
+			!strings.Contains(inner.Error(), "failed to parse Location header") {
+			t.Fatalf("unwrap %v", inner)
+		}
+	})
+	t.Run("no headers", func(t *testing.T) {
+		t.Parallel()
+		_, err := chk.Run(context.Background(), new(fakeEnv), testTarget(host, nil))
+		if err == nil || !strings.Contains(err.Error(), `failed to parse Location header "http://x/%zz"`) ||
+			strings.Contains(err.Error(), secret) || err.Error() == withheld {
+			t.Fatalf("error %v", err)
+		}
+	})
+	t.Run("dial error kept", func(t *testing.T) {
+		t.Parallel()
+		env := new(fakeEnv)
+		env.dial = func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("dial refused before headers")
+		}
+		_, err := chk.Run(context.Background(), env, testTarget(host, headers))
+		if err == nil || !strings.Contains(err.Error(), "dial refused before headers") {
+			t.Fatalf("error %v", err)
+		}
+	})
+	t.Run("timeout", func(t *testing.T) {
+		t.Parallel()
+		slow := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			time.Sleep(200 * time.Millisecond)
+		}))
+		t.Cleanup(slow.Close)
+		slowCheck := mustHTTP(t, "http:"+slow.URL+"/v")
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+		t.Cleanup(cancel)
+		_, err := slowCheck.Run(ctx, new(fakeEnv), testTarget(httpHost(t, slow.URL), headers))
+		if err == nil || err.Error() != "timeout: "+withheld || strings.Contains(err.Error(), secret) {
+			t.Fatalf("error %v", err)
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("unwrap %v", err)
+		}
+	})
+}
+
+func TestHTTPHeaderHostAccepted(t *testing.T) {
+	t.Parallel()
+	hosts := []string{"admin.internal:8443", "[fd00::1]:443"}
+	for _, host := range hosts {
+		t.Run(host, func(t *testing.T) {
+			t.Parallel()
+			rt := rawWith(rawT("nas", "10.20.0.50", "http:http://10.20.0.50/"), func(r *rawTarget) {
+				r.HTTPHeaders = map[string]string{"Host": host}
+			})
+			targets, errs := resolveTargets(
+				[]rawTarget{rt}, targetRules{base: builtinTiming(), localOnly: false}, nil,
+			)
+			if len(errs) != 0 {
+				t.Fatal(errors.Join(errs...))
+			}
+			if len(targets) != 1 || len(targets[0].HTTPHeaders) != 1 {
+				t.Fatalf("%+v", targets)
+			}
+			got := targets[0].HTTPHeaders[0]
+			if got.Name != "Host" || got.Value != host {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
 func TestHTTPHeaderRejections(t *testing.T) {
 	t.Parallel()
 	const secret = "hdr-secret-value"
@@ -390,6 +512,41 @@ func TestHTTPHeaderRejections(t *testing.T) {
 			name: "host", checks: httpCheck,
 			headers: map[string]string{"Host": "admin internal"},
 			want:    []string{"Host", "valid host"},
+		},
+		{
+			name: "host bad port", checks: httpCheck,
+			headers: map[string]string{"Host": "admin.internal:notaport"},
+			want:    []string{"Host", "valid host"},
+		},
+		{
+			name: "host broken brackets", checks: httpCheck,
+			headers: map[string]string{"Host": "[broken"},
+			want:    []string{"Host", "valid host"},
+		},
+		{
+			name: "host port zero", checks: httpCheck,
+			headers: map[string]string{"Host": "admin.internal:0"},
+			want:    []string{"Host", "valid host"},
+		},
+		{
+			name: "host port high", checks: httpCheck,
+			headers: map[string]string{"Host": "admin.internal:70000"},
+			want:    []string{"Host", "valid host"},
+		},
+		{
+			name: "blank value", checks: httpCheck,
+			headers: map[string]string{"Accept": "   "},
+			want:    []string{"Accept", "empty value"},
+		},
+		{
+			name: "leading space", checks: httpCheck,
+			headers: map[string]string{"Accept": " demo"},
+			want:    []string{"Accept", "leading or trailing whitespace"},
+		},
+		{
+			name: "padded placeholder", checks: httpCheck,
+			headers: map[string]string{"X-Tail-Watch-Probe": " [redacted] "},
+			want:    []string{"X-Tail-Watch-Probe", "leading or trailing whitespace"},
 		},
 		{
 			name: "duplicate", checks: httpCheck,
