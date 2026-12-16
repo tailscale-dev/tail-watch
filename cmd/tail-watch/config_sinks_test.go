@@ -245,6 +245,11 @@ func TestSinkValidation(t *testing.T) {
 			"only valid for a slack sink",
 		},
 		{
+			"webhook status_url",
+			"sinks:\n  - {name: a, type: webhook, url_env: U, status_url: https://monitor.example.ts.net}",
+			"status_url is not valid for a webhook sink",
+		},
+		{
 			"disk without state_dir",
 			"sinks:\n  - {name: a, type: webhook, url_env: U, queue: disk}",
 			"requires collector.state_dir",

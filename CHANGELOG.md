@@ -43,6 +43,9 @@
 
 ### Fixed
 
+- A `webhook` sink with `status_url` was rejected with "status_url is only valid for a
+  slack sink", but Teams and PagerDuty sinks accept it too. The error now reads
+  "status_url is not valid for a webhook sink".
 - `notify-test --sink <name>` reads the sink's `*_setec` secrets. It used to fail with
   `setec is not configured` even when the store had fetched them.
 - Slack and Teams no longer cut a long error message in the middle of a multi-byte
