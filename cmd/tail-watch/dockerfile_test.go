@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -67,4 +68,19 @@ func runtimeInstructions(t *testing.T, path string) []string {
 		}
 	}
 	return out
+}
+
+// TestDockerfilesStateDirMode ties the image's state directory to
+// stateDirMode. A new Compose volume mounted there copies that mode, and the
+// collector only warns about a wider one: it never narrows an existing directory.
+func TestDockerfilesStateDirMode(t *testing.T) {
+	t.Parallel()
+	want := fmt.Sprintf("chmod %04o /var/lib/tail-watch", stateDirMode)
+	for _, name := range []string{"Dockerfile", "Dockerfile.release"} {
+		if !slices.ContainsFunc(runtimeInstructions(t, filepath.Join(repoRoot(t), name)), func(ins string) bool {
+			return strings.Contains(ins, want)
+		}) {
+			t.Errorf("%s runtime stage does not run %q", name, want)
+		}
+	}
 }

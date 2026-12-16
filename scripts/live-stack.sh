@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
-# Bring up (or tear down) only the tailnet side of the live notification test:
-# the collector's tailscale node plus one fixture node per check. It does not
-# start the tail-watch process or run any scenario. See
+# Bring up (or tear down) the tailnet side of the live notification test: the
+# collector's tailscale node, one fixture node per check, a TLS endpoint with a
+# self-signed certificate, and a local webhook receiver. `up` also writes a demo
+# config that uses every check kind, a route, the UI, a webhook sink and a
+# heartbeat; `collector` starts tail-watch on it. No scenario runs. See
 # docs/contributing/live-notification-test.md. Credentials come from the pulumi
 # env in TAIL_WATCH_PULUMI_ENV (default tailscale-phase-2/tailscale).
+#
+# TS_FX_TLS_DAYS (default 10) sets how long the fixture certificate is valid, so a
+# smaller value trips the demo's tls:8443|7d|warn tier.
 #
 # Set TAIL_WATCH_LIVE_SETEC=1 to add a setec server (--dev mode) as another
 # tailnet node, tagged TAIL_WATCH_LIVE_SETEC_TAG (default tag:secrets), and to turn
@@ -14,8 +19,10 @@
 # collector node, <project>-peer, for docs/how-to/watch-the-watcher.md. It has tailnet DNS
 # on, as does the first collector's node.
 #
-#   scripts/live-stack.sh up      create ephemeral nodes and print their addresses
-#   scripts/live-stack.sh down    remove the containers and this stack's devices
+#   scripts/live-stack.sh up         create ephemeral nodes, write the demo config
+#   scripts/live-stack.sh collector  (re)build and start tail-watch on that config
+#   scripts/live-stack.sh compose …  run docker compose on this stack (logs, exec, pause)
+#   scripts/live-stack.sh down       remove the containers and this stack's devices
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,7 +30,8 @@ PROJECT="${TAIL_WATCH_LIVE_PROJECT:-tail-watch-live-stack}"
 OUT="${TAIL_WATCH_LIVE_DIR:-${TMPDIR:-/tmp}/$PROJECT}"
 ENVNAME="${TAIL_WATCH_PULUMI_ENV:-tailscale-phase-2/tailscale}"
 FILES=(-f "$ROOT/examples/compose.yaml" -f "$ROOT/cmd/tail-watch/testdata/compose.live-notify.yaml")
-SERVICES=(fx-icmp fx-tsping fx-tcp fx-http lan-router)
+SERVICES=(fx-icmp fx-tsping fx-tcp fx-http lan-router fx-tls receiver)
+TLS_DAYS="${TS_FX_TLS_DAYS:-10}"
 
 creds() {
   pulumi env open "$ENVNAME" --format json | python3 -c '
@@ -42,6 +50,73 @@ mint_key() {
 
 compose() {
   docker compose --project-name "$PROJECT" "${FILES[@]}" "$@"
+}
+
+# Placeholders for the variables compose requires, for commands that only act on
+# containers that already exist.
+stack_env() {
+  export TS_FX_PREFIX="$PROJECT" TS_KEY_ICMP=x TS_KEY_TSPING=x TS_KEY_TCP=x TS_KEY_HTTP=x TS_KEY_LAN=x TS_AUTHKEY=x
+  export TAIL_WATCH_CONFIG_FILE="${TAIL_WATCH_CONFIG_FILE:-$OUT/tail-watch.yaml}" TS_FX_TLS_DIR="$OUT/tls"
+  export TAIL_WATCH_PEER_CONFIG_FILE="${TAIL_WATCH_PEER_CONFIG_FILE:-$OUT/tail-watch-peer.yaml}"
+  if [ -z "${SETEC_BIN:-}" ] && [ -x "$OUT/bin/setec" ]; then
+    export SETEC_BIN="$OUT/bin/setec"
+  fi
+}
+
+# A fixture's Tailscale IPv4 address, waiting up to 60s for the node to get one.
+fixture_ip() {
+  local ip
+  for _ in $(seq 1 30); do
+    ip="$(compose exec --no-TTY "$1" tailscale ip -4 2>/dev/null | head -1)" || ip=""
+    [ -n "$ip" ] && { echo "$ip"; return 0; }
+    sleep 2
+  done
+  echo "$1 has no Tailscale address after 60s" >&2
+  return 1
+}
+
+# The fx-tls endpoint: nginx with a self-signed certificate that expires in
+# TLS_DAYS days, so the tls: windows in the demo config are easy to trip.
+write_tls_fixture() {
+  local dir="$OUT/tls"
+  mkdir -p "$dir"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -days "$TLS_DAYS" -subj "/CN=$PROJECT-http" \
+    -keyout "$dir/key.pem" -out "$dir/cert.pem" 2>/dev/null
+  cat >"$dir/nginx.conf" <<'EOF_NGINX'
+worker_processes 1;
+pid /tmp/nginx.pid;
+error_log /dev/stderr warn;
+events {}
+http {
+  access_log off;
+  server {
+    listen 8443 ssl;
+    ssl_certificate /etc/nginx/fixture/cert.pem;
+    ssl_certificate_key /etc/nginx/fixture/key.pem;
+    location / { return 200 "tail-watch-ok"; }
+  }
+}
+EOF_NGINX
+  export TS_FX_TLS_DIR="$dir"
+}
+
+# The demo config in cmd/tail-watch/testdata/live-stack-demo.yaml, with the
+# fixtures' addresses filled in. TestLiveStackDemoConfig loads the template.
+write_demo_config() {
+  local lan http tcp
+  lan="$(fixture_ip lan-router)"
+  http="$(fixture_ip fx-http)"
+  tcp="$(fixture_ip fx-tcp)"
+  sed -e "s/@LAN_IP@/$lan/g" -e "s/@HTTP_IP@/$http/g" -e "s/@TCP_IP@/$tcp/g" \
+    "$ROOT/cmd/tail-watch/testdata/live-stack-demo.yaml" >"$TAIL_WATCH_CONFIG_FILE"
+}
+
+ui_url() {
+  local id
+  id="$(compose ps --quiet tailscale)"
+  [ -n "$id" ] || return 0
+  printf 'http://%s:9109/ui/\n' "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$id")"
 }
 
 devices() {
@@ -75,6 +150,7 @@ up() {
     export TS_KEY_PEER TAIL_WATCH_PEER_CONFIG_FILE="$OUT/tail-watch-peer.yaml" TS_LIVE_ACCEPT_DNS=true
     TS_KEY_PEER="$(mint_key "$TAIL_WATCH_LIVE_TAG")"
     : >"$TAIL_WATCH_PEER_CONFIG_FILE"
+    chmod 0644 "$TAIL_WATCH_PEER_CONFIG_FILE"
     services+=(tailscale-peer)
   fi
   TS_AUTHKEY="$(mint_key "${TAIL_WATCH_LIVE_TAG:-}")"
@@ -85,6 +161,8 @@ up() {
   TS_KEY_LAN="$(mint_key)"
   export TAIL_WATCH_CONFIG_FILE="$OUT/tail-watch.yaml"
   : >"$TAIL_WATCH_CONFIG_FILE"
+  chmod 0644 "$TAIL_WATCH_CONFIG_FILE"
+  write_tls_fixture
   compose up --detach --wait --wait-timeout 120 tailscale "${services[@]}"
 
   local id
@@ -102,27 +180,41 @@ for d in json.load(sys.stdin)["devices"]:
 
   echo "tailnet nodes (project $PROJECT):"
   for s in tailscale "${services[@]}"; do
-    printf '  %-10s %s\n' "$s" "$(compose exec --no-TTY "$s" tailscale ip -4 2>/dev/null | head -1)"
+    case "$s" in fx-tls | receiver | setec) continue ;; esac
+    printf '  %-10s %s\n' "$s" "$(fixture_ip "$s")"
   done
   echo "LAN target behind lan-router: 10.10.53.1"
+  echo "TLS endpoint: fx-http's address, port 8443 (self-signed, expires in $TLS_DAYS days)"
+  write_demo_config
   if [ -n "${TAIL_WATCH_LIVE_SETEC:-}" ]; then
     echo "setec server: https://$PROJECT-setec.<tailnet>.ts.net (first request may take 30s for a certificate)"
-    echo "seed a secret: docker compose --project-name $PROJECT ${FILES[*]} run --rm --no-deps setec-cli -c 'printf %s VALUE | /setec -s URL put NAME'"
+    echo "seed a secret: scripts/live-stack.sh compose run --rm --no-deps setec-cli -c 'printf %s VALUE | /setec -s URL put NAME'"
   fi
   echo
-  echo "Write a config at $TAIL_WATCH_CONFIG_FILE, then start the collector with:"
-  echo "  TAIL_WATCH_CONFIG_FILE=$TAIL_WATCH_CONFIG_FILE docker compose --project-name $PROJECT ${FILES[*]} up -d --no-deps tail-watch"
+  echo "Demo config: $TAIL_WATCH_CONFIG_FILE"
+  echo "Start the collector on it with: scripts/live-stack.sh collector"
   if [ -n "${TAIL_WATCH_LIVE_MUTUAL:-}" ]; then
     echo "Second collector (node $PROJECT-peer): write $TAIL_WATCH_PEER_CONFIG_FILE, then"
-    echo "  TAIL_WATCH_PEER_CONFIG_FILE=$TAIL_WATCH_PEER_CONFIG_FILE docker compose --project-name $PROJECT ${FILES[*]} up -d --no-deps tail-watch-peer"
+    echo "  scripts/live-stack.sh compose up -d --no-deps tail-watch-peer"
   fi
   echo "Tear down with: scripts/live-stack.sh down"
 }
 
+# Rebuilds the image from this checkout, so code changes are picked up. The sink
+# and heartbeat in the demo config post to the receiver service.
+collector() {
+  stack_env
+  [ -s "$TAIL_WATCH_CONFIG_FILE" ] || { echo "no config at $TAIL_WATCH_CONFIG_FILE; run up first" >&2; exit 1; }
+  export OPS_WEBHOOK_URL=http://127.0.0.1:9200/hook HEARTBEAT_URL=http://127.0.0.1:9200/beat
+  compose up --detach --no-deps --build --force-recreate tail-watch
+  echo "UI: $(ui_url)"
+  echo "Logs: scripts/live-stack.sh compose logs -f tail-watch"
+  echo "Alerts the receiver got: scripts/live-stack.sh compose exec receiver cat /tmp/events.log"
+}
+
 down() {
   load_creds
-  export TS_FX_PREFIX="$PROJECT" TS_KEY_SETEC=x TS_KEY_ICMP=x TS_KEY_TSPING=x TS_KEY_TCP=x TS_KEY_HTTP=x TS_KEY_LAN=x TS_AUTHKEY=x
-  export TAIL_WATCH_CONFIG_FILE="$OUT/tail-watch.yaml" TAIL_WATCH_PEER_CONFIG_FILE="$OUT/tail-watch-peer.yaml"
+  stack_env
   compose down --volumes --remove-orphans || true
   devices | python3 -c '
 import json,sys
@@ -135,6 +227,12 @@ for d in json.load(sys.stdin)["devices"]:
 
 case "${1:-}" in
 up) up ;;
+collector) collector ;;
+compose)
+  shift
+  stack_env
+  compose "$@"
+  ;;
 down) down ;;
-*) echo "usage: $0 up|down" >&2; exit 2 ;;
+*) echo "usage: $0 up|collector|compose <args>|down" >&2; exit 2 ;;
 esac

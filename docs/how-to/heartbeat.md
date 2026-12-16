@@ -10,9 +10,11 @@ that gives you a ping URL and alerts when it stops receiving pings.
 
 Steps:
 
-1. Put the ping URL in an environment variable, or in a file for `url_file`.
+1. Put the ping URL in an environment variable, in a file for `url_file`, or
+   in a [setec](setec-secrets.md) secret for `url_setec`.
    Do not write it into the config.
-2. Add the block to the config. Set exactly one of `url_env` or `url_file`:
+2. Add the block to the config. Set exactly one of `url_env`, `url_file` or
+   `url_setec`:
 
    ```yaml
    heartbeat:

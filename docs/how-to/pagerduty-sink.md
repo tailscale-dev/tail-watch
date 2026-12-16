@@ -15,7 +15,8 @@ Prerequisites:
 1. Open the service in PagerDuty and add an integration. Choose **Events API
    V2**.
 2. Copy the **Integration Key**. That value is the routing key. Store it in an
-   environment variable or a file outside the config. Never put it in the YAML.
+   environment variable, a file, or a [setec](setec-secrets.md) secret outside
+   the config. Never put it in the YAML.
 
 ## Add the sink
 
@@ -47,8 +48,9 @@ sinks:
   after a restart. The default `max_age` is `1h`. A recovery that expires, or
   a collector that is off for longer than that, leaves the PagerDuty alert
   open until someone resolves it. `queue: disk` needs `collector.state_dir`.
-- A PagerDuty sink rejects `url_env`, `url_file`, `secret_env`, `secret_file`,
-  `headers_env`, `batch`, `max_batch`, `group_wait` and `mention_on_page`.
+- A PagerDuty sink rejects `url_env`, `url_file`, `url_setec`, `secret_env`,
+  `secret_file`, `secret_setec`, `headers_env`, `headers_setec`, `batch`,
+  `max_batch`, `group_wait` and `mention_on_page`.
   Each event is its own request, in queue order.
 
 The routing key is added to the body when the request is sent. It is not

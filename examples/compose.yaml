@@ -45,11 +45,25 @@ services:
     depends_on:
       tailscale:
         condition: service_healthy
+    # Sink and heartbeat secrets named by *_env keys, passed through from the
+    # shell that runs compose. A variable that is unset here stays unset in the
+    # container, and tail-watch refuses to start while a sink or the heartbeat
+    # still names it.
+    environment:
+      - OPS_WEBHOOK_URL
+      - OPS_WEBHOOK_SECRET
+      - SLACK_WEBHOOK_URL
+      - TEAMS_WEBHOOK_URL
+      - PD_ROUTING_KEY
+      - HEARTBEAT_URL
     volumes:
       - tailscale-run:/var/run/tailscale:ro
       - ${TAIL_WATCH_CONFIG_FILE:-./tail-watch.yaml}:/etc/tail-watch/tail-watch.yaml:ro
+      # collector.state_dir: open incidents, disk queues, and UI monitors and routes.
+      - tail-watch-state:/var/lib/tail-watch
     restart: unless-stopped
 
 volumes:
   tailscale-run:
   tailscale-state:
+  tail-watch-state:

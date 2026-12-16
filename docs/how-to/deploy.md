@@ -123,7 +123,7 @@ Steps:
 
    The unit loads it with `EnvironmentFile=-`; the leading dash keeps it
    optional, so hosts with no sinks can skip this step. Sinks read secrets
-   only from `*_env` or `*_file` keys, never from the config file.
+   only from `*_env`, `*_file` or `*_setec` keys, never from the config file.
 
 4. Enable and start:
 
@@ -247,7 +247,14 @@ Steps:
 1. Put your targets in a config file. The example reads
    `examples/tail-watch.yaml`. To use another file, set
    `TAIL_WATCH_CONFIG_FILE`.
-2. Start the stack:
+2. Export the secrets your sinks and heartbeat name. The compose file passes
+   `OPS_WEBHOOK_URL`, `OPS_WEBHOOK_SECRET`, `SLACK_WEBHOOK_URL`,
+   `TEAMS_WEBHOOK_URL`, `PD_ROUTING_KEY` and `HEARTBEAT_URL` through to
+   tail-watch, which are the names `examples/tail-watch.yaml` uses. Startup
+   fails while a sink or the heartbeat names a variable that is unset, so delete
+   the sinks and the heartbeat you do not use from the config. To use other
+   names, add them to the `environment` list of the `tail-watch` service.
+3. Start the stack:
 
    ```bash
    TS_AUTHKEY=tskey-auth-... docker compose -f examples/compose.yaml up -d
@@ -274,11 +281,17 @@ Things to know:
 - `network: local` targets reach only what the container's Docker network
   can reach. To monitor a LAN, use the host deployment instead. See
   [Monitor remote subnets and local LANs](remote-subnets.md).
-- Do not put secrets in the config file. Sinks read them from `*_env` or
-  `*_file` keys; see [Send alerts to Slack](slack-sink.md).
-- To keep notification state and UI monitors across restarts, mount a volume
-  at `collector.state_dir`. See
-  [Manage monitors in the UI](monitor-ui.md).
+- Do not put secrets in the config file. Sinks read them from `*_env`,
+  `*_file` or `*_setec` keys; see [Send alerts to Slack](slack-sink.md) and
+  [Read secrets from setec](setec-secrets.md).
+- The `tail-watch-state` volume is mounted at `/var/lib/tail-watch`, the
+  `collector.state_dir` in the example, so open incidents, disk queues, and UI
+  monitors and routes survive a restart. `docker compose down -v` deletes it.
+- The monitor UI is off until you set `collector.ui: true` (commented out in
+  `examples/tail-watch.yaml`). It listens on the shared namespace's loopback
+  address like everything else. To open it from your tailnet, run `tailscale serve` in the
+  `tailscale` container; see
+  [Expose the monitor UI as a Tailscale Service](monitor-ui-service.md).
 
 ## Run a second collector on Fly.io
 

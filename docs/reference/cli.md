@@ -2,7 +2,7 @@
 
 ```text
 tail-watch [flags]
-tail-watch check-config [--config <file>]
+tail-watch check-config [--config <file>] [--ui[=false]]
 tail-watch notify-test [flags]
 ```
 
@@ -100,7 +100,7 @@ With `collector.authorization` set, `check-config` exits 1 when the UI would be 
 
 ```text
 nyc-router interval=15s timeout=5s network=tailnet checks=tsping route=none sinks=ops-webhook,ops-slack
-nyc-nas interval=30s timeout=5s network=tailnet checks=icmp,tcp:445,http:https://10.20.0.50:5001/|DSM route=none sinks=ops-webhook,ops-slack
+nyc-nas interval=30s timeout=5s network=tailnet checks=icmp,tcp:445,http:https://10.20.0.50:5001/|DSM,tls:5001|14d|warn route=none sinks=ops-webhook,ops-slack
 sink ops-webhook type=webhook min_severity=page events=target.down,target.recovered queue=disk match=sites:nyc targets:nyc-* tags:tag:router
 sink ops-slack type=slack min_severity=warn events=all queue=memory
 heartbeat interval=1m0s
@@ -116,8 +116,8 @@ route db-team severity=page sinks=db-hook
 pg-primary interval=30s timeout=5s network=tailnet checks=icmp route=db-team sinks=db-hook
 ```
 
-On failure it prints every problem to stderr and exits 1. The only flag is
-`-config`.
+On failure it prints every problem to stderr and exits 1. Its flags are
+`--config` and `--ui`.
 
 ## `notify-test`
 

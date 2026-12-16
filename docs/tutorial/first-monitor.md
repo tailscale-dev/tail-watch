@@ -92,39 +92,28 @@ docker run --rm -v "$PWD/first-monitor.yaml:/first-monitor.yaml:ro" \
 The output lists the target and the `ops-slack` sink. The shorter thresholds only make
 the tutorial faster; the [defaults](../reference/config.md) are better for real use.
 
-## 5. Pass the webhook to the container
-
-`examples/compose.yaml` does not forward your environment to tail-watch. Add an override
-file named `first-monitor.compose.yaml`:
-
-```yaml
-services:
-  tail-watch:
-    environment:
-      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:?set SLACK_WEBHOOK_URL}
-```
-
-## 6. Start the stack
+## 5. Start the stack
 
 ```bash
 TAIL_WATCH_CONFIG_FILE=./first-monitor.yaml \
-  docker compose -f examples/compose.yaml -f first-monitor.compose.yaml up -d --build
+  docker compose -f examples/compose.yaml up -d --build
 ```
 
 The `tail-watch` node appears in your admin console with the `tag:monitor` tag. Check
 the logs:
 
 ```bash
-docker compose -f examples/compose.yaml -f first-monitor.compose.yaml logs tail-watch
+docker compose -f examples/compose.yaml logs tail-watch
 ```
 
-The last line is `listening` on `127.0.0.1:9109`. The `state_dir is readable by group
-or others` warning is expected here, because the image creates that directory with mode
-`0755`; it does not stop anything from working. Now send a test message through the real
-Slack code:
+The last line is `listening` on `127.0.0.1:9109`. The compose file passes
+`SLACK_WEBHOOK_URL` from your shell to tail-watch; if it is unset, the log says
+`environment variable SLACK_WEBHOOK_URL is unset or empty` and the container keeps
+restarting. Now
+send a test message through the real Slack code:
 
 ```bash
-docker compose -f examples/compose.yaml -f first-monitor.compose.yaml \
+docker compose -f examples/compose.yaml \
   exec tail-watch /usr/local/bin/tail-watch notify-test \
   --config /etc/tail-watch/tail-watch.yaml
 ```
@@ -135,7 +124,7 @@ If it does not, see [Troubleshoot](../how-to/troubleshoot.md).
 You should also see `collector.started` arrive in the channel once every target has its
 first result.
 
-## 7. Watch it work
+## 6. Watch it work
 
 The status page runs on the node's loopback address, so open it from inside the
 container namespace:
@@ -146,7 +135,7 @@ docker compose -f examples/compose.yaml exec tailscale wget -qO- http://127.0.0.
 
 `my-device` shows as up.
 
-## 8. Break it
+## 7. Break it
 
 Stop Tailscale on `my-device`, or power the device off. Within about 30 seconds,
 tail-watch marks the target `DOWN` and Slack shows a message that starts
@@ -155,7 +144,7 @@ tail-watch marks the target `DOWN` and Slack shows a message that starts
 The layer says where the path broke. [Failure layers](../explanation/failure-layers.md)
 explains why `control` and `tunnel` differ from `service` and `lan`.
 
-## 9. Fix it
+## 8. Fix it
 
 Start Tailscale on `my-device` again. After one successful check, tail-watch sends a
 recovery message that names the original outage start and how long it lasted.
@@ -163,7 +152,7 @@ recovery message that names the original outage start and how long it lasted.
 ## Clean up
 
 ```bash
-docker compose -f examples/compose.yaml -f first-monitor.compose.yaml down -v
+docker compose -f examples/compose.yaml down -v
 ```
 
 Delete the `tail-watch` machine from the admin console if it does not expire on its own.
