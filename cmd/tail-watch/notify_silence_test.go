@@ -856,6 +856,43 @@ func TestSilenceFlapReleaseDropsQueuedDown(t *testing.T) {
 	}
 }
 
+func TestSilenceFlapReleaseKeepsDroppedRecovery(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.h.n.ObserveTransition(tieredTransition(t, 1, StateUp, warnTier, now))
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	warn := deliveredEvents(t, e.sink)[0]
+	e.silenceUntil(t, now.Add(time.Hour))
+	e.h.n.ObserveTransition(tieredTransition(t, 2, StateDown, pageTier, now))
+	waitSilenced(t, e.h, EventDown)
+	if _, err := e.store.remove(warn.Target.Name); err != nil {
+		t.Fatal(err)
+	}
+	flap := tieredTransition(t, 4, StateUp, pageTier, now)
+	snap := midFlapSnapshot(flap, 4)
+	snap.State = StateUp
+	snap.Dirty = true
+	e.h.alert.setSnapshot(snap)
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+	eventually(t, func() bool { return e.sink.callCount() == 3 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 3 || got[0].Type != EventDown || got[0].ID != warn.ID || got[0].Severity != SeverityWarn {
+		t.Fatalf("events %+v", got)
+	}
+	first, second := got[1], got[2]
+	if first.Type == EventRecovered && second.Type == EventFlapping {
+		first, second = second, first
+	}
+	if first.Type != EventFlapping || second.Type != EventRecovered ||
+		second.DownEventID != warn.ID || second.Reason != "" {
+		t.Fatalf("events %+v", got)
+	}
+	if open := e.h.n.openIncidents(); len(open) != 0 {
+		t.Fatalf("open %+v", open)
+	}
+}
+
 func TestSilenceFlapReleaseKeepsQueuedRecovery(t *testing.T) {
 	t.Parallel()
 	e := startSilenced(t, 0)

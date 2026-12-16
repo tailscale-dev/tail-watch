@@ -131,13 +131,13 @@ mutex, in `releaseSilencedLocked`:
   incident the target never earned outside the silence. The settle outcome
   is left to the normal path: settling `DOWN` repaints a dirty snapshot that
   `reconcile` opens as a down, settling `UP` sends nothing. This release
-  acknowledges the snapshot, so `reconcile` does not re-apply a dirty copy
-  with `Flapping` cleared as a down, but does not advance the reconciled
-  sequence, so a recovery still in the intake closes its incident. It
-  records the sequence as a flap-release watermark instead: a queued down,
-  escalation or flap at or below it is dropped, so neither an older down
-  pages during damping nor the flap goes out twice. A recovery or a removal
-  still applies. The watermark is cleared once the reconciled sequence
+  neither acknowledges the snapshot nor advances the reconciled sequence.
+  It records the sequence as a flap-release watermark: a down, escalation
+  or flap at or below it, from the intake or from `reconcile` re-applying a
+  dirty copy, is dropped, so neither an older down pages during damping nor
+  the flap goes out twice. A recovery or a removal still applies, so a
+  queued recovery, or a dirty `UP` copy left by a dropped recovery, closes
+  its incident. The watermark is cleared once the reconciled sequence
   passes it, or when the target is removed;
 - skips a target with no snapshot, a removed snapshot, or a state other than
   `DOWN` (an `UP` target recovered during the silence and gets nothing; a

@@ -67,7 +67,7 @@ type notifier struct {
 	// under a silence. A later tick releases it once that silence ends.
 	withheld map[string]bool
 	// flapReleased is the newest sequence a flapping silence release
-	// acknowledged. A down, escalation or flap at or below it was already
+	// recorded. A down, escalation or flap at or below it was already
 	// covered by that target.flapping.
 	flapReleased map[string]uint64
 	wake         map[string]chan struct{}
@@ -252,23 +252,27 @@ func transitionOfSnapshot(s alertSnapshot) Transition {
 
 // applyLocked maps one transition (or reconciled snapshot) onto the incident
 // book and reports whether anything changed. Sequences at or below the
-// target's reconciled sequence are stale and ignored. It loads the route
-// table once and passes that table to withholdLocked and escalateLocked, so
-// a route edit between the two cannot change whether a silence withholds
-// the escalation. A transition at or below the target's flap-release
-// watermark is dropped when it would be a down, an escalation or a flap: the
-// release already queued that target.flapping, and a queued down must not
-// open a page while the target is still damping. A recovery and a removal
-// still apply. The watermark is cleared once the reconciled sequence passes
-// it, and when the target is removed. A down, escalation or flap sent
-// normally, rather than withheld, drops the target from withheld so a later
-// silence release does not send that event again.
+// target's reconciled sequence are stale and ignored. A stale sequence that
+// the flap-release watermark still covers is acknowledged, so reconcile
+// clears a dirty snapshot the flapping release left in place without
+// applying it again. It loads the route table once and passes that table to
+// withholdLocked and escalateLocked, so a route edit between the two cannot
+// change whether a silence withholds the escalation. A transition at or
+// below the target's flap-release watermark is dropped when it would be a
+// down, an escalation or a flap: the release already queued that
+// target.flapping, and a queued down must not open a page while the target
+// is still damping. A recovery and a removal still apply. The watermark is
+// cleared once the reconciled sequence passes it, and when the target is
+// removed. A down, escalation or flap sent normally, rather than withheld,
+// drops the target from withheld so a later silence release does not send
+// that event again.
 func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 	name := tr.Target.Name
 	if removed {
 		delete(n.flapReleased, name)
 	}
 	if tr.Sequence != 0 && tr.Sequence <= n.reconciled[name] {
+		n.acknowledgeCoveredLocked(name, tr.Sequence)
 		return false
 	}
 	rel, covered := n.flapReleased[name]
@@ -315,6 +319,18 @@ func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 		delete(n.withheld, name)
 	}
 	return sent
+}
+
+// acknowledgeCoveredLocked clears a dirty snapshot whose sequence the
+// flap-release watermark already covers. The sequence was reconciled, so
+// the snapshot is not applied again.
+func (n *notifier) acknowledgeCoveredLocked(name string, seq uint64) {
+	if n.cfg.Alerts == nil {
+		return
+	}
+	if rel, covered := n.flapReleased[name]; covered && seq <= rel {
+		n.cfg.Alerts.Acknowledge(name, seq)
+	}
 }
 
 // clearPassedFlapRelease drops a watermark the reconciled sequence has passed.
@@ -430,16 +446,20 @@ func (n *notifier) snapshotsByName() map[string]alertSnapshot {
 // A released down or escalation records and acknowledges the snapshot
 // sequence, so reconcile does not apply that snapshot again on this tick and
 // an older queued transition cannot close the released incident or page
-// twice. A flapping release only acknowledges the sequence and records it as
-// the flap-release watermark. That clears the alerter's dirty mark, so
-// reconcile does not re-apply the same snapshot with Flapping cleared and
-// open a down, and it leaves n.reconciled unchanged so a recovery still
-// waiting in the intake applies. A queued down, escalation or flap at or
-// below that watermark is dropped. A release that queues nothing leaves the
-// sequence alone, as does a missing, removed or non-DOWN snapshot that is
-// not flapping, so a queued transition still applies. The event time is now,
-// so a long silence does not expire or mark the notification late. paged is
-// true when any notification was queued, including target.flapping.
+// twice. A flapping release records the sequence as the flap-release
+// watermark and does not acknowledge it, so the snapshot stays dirty. When
+// that sequence is still ahead of n.reconciled, reconcile re-applies it:
+// applyLocked drops a down, escalation or flap at or below the watermark, so
+// a DOWN copy does not page during damping or send a second flap, and it
+// still applies a recovery or a removal, so an UP copy closes an open
+// incident. A sequence already reconciled is only acknowledged, which still
+// clears the dirty mark. n.reconciled stays unchanged, so a recovery still
+// waiting in the intake applies, and a queued down, escalation or flap at
+// or below the watermark is dropped. A release that queues nothing leaves
+// the sequence alone, as does a missing, removed or non-DOWN snapshot that
+// is not flapping, so a queued transition still applies. The event time is
+// now, so a long silence does not expire or mark the notification late.
+// paged is true when any notification was queued, including target.flapping.
 func (n *notifier) releaseSilencedLocked(name string, s alertSnapshot, now time.Time) bool {
 	page := false
 	if s.Name == name && !s.Removed && s.Flapping {
@@ -465,12 +485,13 @@ func (n *notifier) releaseSilencedLocked(name string, s alertSnapshot, now time.
 	if page {
 		if s.Flapping {
 			n.flapReleased[name] = max(n.flapReleased[name], s.Sequence)
+			n.clearPassedFlapRelease(name)
 		} else {
 			n.reconciled[name] = max(n.reconciled[name], s.Sequence)
-		}
-		n.clearPassedFlapRelease(name)
-		if n.cfg.Alerts != nil {
-			defer n.cfg.Alerts.Acknowledge(name, s.Sequence)
+			n.clearPassedFlapRelease(name)
+			if n.cfg.Alerts != nil {
+				defer n.cfg.Alerts.Acknowledge(name, s.Sequence)
+			}
 		}
 	}
 	n.log.Info("silence ended", "target", name, "paged", page)
