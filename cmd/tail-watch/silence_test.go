@@ -415,6 +415,19 @@ func TestLoadSilences(t *testing.T) {
 		untrimmed := newSilence("web", "  upgrade", "ada", now, now.Add(time.Hour))
 		assertSkipped(t, names, now, untrimmed, "not trimmed")
 	})
+
+	t.Run("ends more than 24 hours from now", func(t *testing.T) {
+		t.Parallel()
+		far := newSilence("web", "upgrade", "ada", now.Add(47*time.Hour), now.Add(48*time.Hour))
+		kept := newSilence("nas", "disk replace", "ada", now, now.Add(2*time.Hour))
+		assertFarSilenceSkipped(t, names, now, far, kept)
+	})
+
+	t.Run("ends exactly 24 hours from now", func(t *testing.T) {
+		t.Parallel()
+		edge := newSilence("web", "window", "ada", now, now.Add(maxSilence))
+		assertLoadValid(t, names, now, edge)
+	})
 }
 
 func assertSkipped(t *testing.T, names map[string]bool, now time.Time, entry silence, why string) {
@@ -435,6 +448,41 @@ func assertSkipped(t *testing.T, names map[string]bool, now time.Time, entry sil
 	}
 	out := logs.String()
 	if !strings.Contains(out, `"level":"WARN"`) || !strings.Contains(out, entry.Target) || !strings.Contains(out, why) {
+		t.Fatalf("log %s", out)
+	}
+	after, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !bytes.Equal(raw, after) {
+		t.Fatal("file was rewritten while loading")
+	}
+}
+
+func assertFarSilenceSkipped(t *testing.T, names map[string]bool, now time.Time, far, kept silence) {
+	t.Helper()
+	dir := t.TempDir()
+	raw, err := json.Marshal([]silence{far, kept})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := silenceAt(t, dir)
+	if writeErr := os.WriteFile(path, raw, 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	var logs bytes.Buffer
+	store := loadSilences(dir, names, testClock(now), slog.New(slog.NewJSONHandler(&logs, nil)))
+	if _, ok := store.active(far.Target, now); ok {
+		t.Fatal("silence ending more than 24 hours from now was applied")
+	}
+	got, ok := store.active(kept.Target, now)
+	if !ok || got.Reason != kept.Reason || !got.EndsAt.Equal(kept.EndsAt) {
+		t.Fatalf("valid entry %+v ok=%v", got, ok)
+	}
+	out := logs.String()
+	const why = "ends_at is more than 24 hours from now"
+	if !strings.Contains(out, `"level":"WARN"`) || !strings.Contains(out, "skipping silence in "+silencesFileName) ||
+		!strings.Contains(out, far.Target) || !strings.Contains(out, why) {
 		t.Fatalf("log %s", out)
 	}
 	after, readErr := os.ReadFile(path)

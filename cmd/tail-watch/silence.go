@@ -309,8 +309,8 @@ func storedReasonProblem(reason string) string {
 
 // validStoredSilence reports why a file entry cannot be applied, or "" when
 // it is well formed. Expiry and membership of the monitor list are separate
-// checks: this only looks at the stored fields.
-func validStoredSilence(s silence) string {
+// checks.
+func validStoredSilence(s silence, now time.Time) string {
 	if s.Target == "" {
 		return "target is empty"
 	}
@@ -329,14 +329,17 @@ func validStoredSilence(s silence) string {
 	if s.EndsAt.After(s.CreatedAt.Add(maxSilence)) {
 		return "ends_at is more than 24 hours after created_at"
 	}
+	if s.EndsAt.After(now.Add(maxSilence)) {
+		return "ends_at is more than 24 hours from now"
+	}
 	return ""
 }
 
 // loadSilences reads silences.json from dir. A missing file is an empty store.
 // A file that cannot be decoded is logged at error, naming the file, and
 // yields an empty store so startup can continue. An entry that has expired,
-// names no target in names, or fails validation of its stored fields is
-// skipped with a warning and left in the file until the next write.
+// names no target in names, or fails validation is skipped with a warning
+// and left in the file until the next write.
 func loadSilences(dir string, names map[string]bool, clock tstime.Clock, log *slog.Logger) *silenceStore {
 	s := newSilenceStore(dir, clock, log)
 	s.readFile(names, s.now())
@@ -367,7 +370,7 @@ func (s *silenceStore) readFile(names map[string]bool, now time.Time) {
 			s.log.Warn("skipping silence in "+silencesFileName,
 				"target", e.Target, "reason", "target is not a listed monitor")
 		default:
-			if why := validStoredSilence(e); why != "" {
+			if why := validStoredSilence(e, now); why != "" {
 				s.log.Warn("skipping silence in "+silencesFileName, "target", e.Target, "reason", why)
 				continue
 			}
