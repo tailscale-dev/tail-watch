@@ -195,6 +195,8 @@ Local-only mode changes what the loader accepts:
 - A target without `network` defaults to `local` instead of `tailnet`.
 - A target with `network: tailnet` is rejected.
 - `tsping` and `key-expiry` checks are rejected.
+- A `dns:` check on `100.100.100.100` or `fd7a:115c:a1e0::53` is rejected. A
+  `dns:` check on any other address is allowed.
 - `ui: true` is rejected, and so is the `--ui` flag.
 - `collector.authorization` is rejected.
 - `collector.setec` is rejected.
@@ -254,6 +256,12 @@ Rules enforced across targets:
 
 - `tsping` and `key-expiry` are invalid when `network` is `local`. `key-expiry` also
   rejects a literal non-Tailscale IP address.
+- A `dns:` check on the Tailscale resolver address (`100.100.100.100` or
+  `fd7a:115c:a1e0::53`) is invalid when `network` is `local`
+  (`dns on the Tailscale resolver address is not valid for network local`) and
+  under `collector.local_only`
+  (`dns on the Tailscale resolver address is not valid in local-only mode`).
+  Any other resolver address is allowed in both.
 - An `http:` check's URL host must equal `addr`. Comparison ignores case and a
   trailing dot, and treats equivalent IP forms as equal.
 - `parent` must name a target in the same list, and that target must have

@@ -911,3 +911,113 @@ func TestUIBrowserKeyExpiryNonTailscaleIPRejected(t *testing.T) {
 		t.Errorf("row error = %q, want non-Tailscale IP", msg)
 	}
 }
+
+func TestUIBrowserDNSRows(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	probe := probeOK
+	stubProbe(t, page, &probe)
+	startAdd(t, page, "nyc-dns", "10.20.0.53")
+
+	plain := addCheck(t, page, "dns")
+	fillRow(t, page, plain, "name", "nas.corp.example")
+
+	typed := addCheck(t, page, "dns")
+	fillRow(t, page, typed, "name", "nas.corp.example")
+	fillRow(t, page, typed, "expect", "10.20.0.50")
+
+	aaaa := addCheck(t, page, "dns")
+	fillRow(t, page, aaaa, "name", "nas.corp.example")
+	choose(t, checkRowLoc(page, aaaa).Locator(".check-rrtype"), "AAAA")
+
+	save(t, page)
+	wantSaved(
+		t, page, "nyc-dns",
+		"dns:nas.corp.example",
+		"dns:nas.corp.example|A|10.20.0.50",
+		"dns:nas.corp.example|AAAA",
+	)
+}
+
+func TestUIBrowserDNSEditRoundTrip(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	probe := probeOK
+	stubProbe(t, page, &probe)
+	startAdd(t, page, "nyc-dns", "10.20.0.53")
+	i := addCheck(t, page, "dns")
+	fillRow(t, page, i, "name", "nas.corp.example")
+	choose(t, checkRowLoc(page, i).Locator(".check-rrtype"), "AAAA")
+	fillRow(t, page, i, "expect", "fd00::50")
+	save(t, page)
+	wantSaved(t, page, "nyc-dns", "dns:nas.corp.example|AAAA|fd00::50")
+
+	if err := page.Locator(`button[aria-label="Edit nyc-dns"]`).Click(); err != nil {
+		t.Fatal(err)
+	}
+	row := checkRowLoc(page, 0)
+	if typ, _ := row.Locator(".check-type").InputValue(); typ != "dns" {
+		t.Fatalf("type = %q, want dns", typ)
+	}
+	if name, _ := row.Locator(".check-name").InputValue(); name != "nas.corp.example" {
+		t.Errorf("name = %q", name)
+	}
+	if rr, _ := row.Locator(".check-rrtype").InputValue(); rr != "AAAA" {
+		t.Errorf("type = %q, want AAAA", rr)
+	}
+	if expect, _ := row.Locator(".check-expect").InputValue(); expect != "fd00::50" {
+		t.Errorf("expect = %q", expect)
+	}
+	save(t, page)
+	eventually(t, func() bool {
+		return slices.Equal(savedChecks(t, page, "nyc-dns"), []string{"dns:nas.corp.example|AAAA|fd00::50"})
+	})
+}
+
+func TestUIBrowserDNSCustomRows(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	probe := probeOK
+	stubProbe(t, page, &probe)
+	raw, err := page.Evaluate(`async () => {
+		const res = await fetch("/api/v1/targets", {
+			method: "POST",
+			headers: {"Content-Type": "application/json"},
+			body: JSON.stringify({
+				name: "nyc-dns",
+				addr: "10.20.0.53",
+				checks: ["dns:nas.corp.example|aaaa", "dns:nas.corp.example|A"],
+				interval: "15s",
+				timeout: "3s",
+			}),
+		});
+		return res.status + " " + await res.text();
+	}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, _ := raw.(string)
+	if !strings.HasPrefix(status, "201") {
+		t.Fatalf("seed = %q", status)
+	}
+	if _, err = page.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if err = page.Locator(`button[aria-label="Edit nyc-dns"]`).Click(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"dns:nas.corp.example|aaaa", "dns:nas.corp.example|A"}
+	for i, text := range want {
+		row := checkRowLoc(page, i)
+		if typ, _ := row.Locator(".check-type").InputValue(); typ != "custom" {
+			t.Fatalf("row %d type = %q, want custom", i, typ)
+		}
+		if got, _ := row.Locator(".check-raw").InputValue(); got != text {
+			t.Errorf("row %d custom text = %q", i, got)
+		}
+	}
+	save(t, page)
+	eventually(t, func() bool {
+		return slices.Equal(savedChecks(t, page, "nyc-dns"), want)
+	})
+}

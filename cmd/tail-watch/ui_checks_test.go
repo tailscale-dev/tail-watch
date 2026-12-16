@@ -13,6 +13,7 @@ import (
 func checkRow(typ string, overrides map[string]string) map[string]string {
 	row := map[string]string{
 		"type": typ, "scheme": "http", "port": "", "path": "/", "text": "", "raw": "", "window": "", "severity": "",
+		"name": "", "rrtype": "A", "expect": "",
 	}
 	maps.Copy(row, overrides)
 	return row
@@ -86,6 +87,22 @@ func TestUICheckConversion(t *testing.T) {
 			"key-expiry:3d|page",
 		),
 		toCase("", checkRow("key-expiry", map[string]string{"severity": "warn"}), "key-expiry:7d|warn"),
+		toCase("", checkRow("dns", map[string]string{"name": " nas.corp.example "}), "dns:nas.corp.example"),
+		toCase(
+			"",
+			checkRow("dns", map[string]string{"name": "nas.corp.example", "expect": " 10.20.0.50 "}),
+			"dns:nas.corp.example|A|10.20.0.50",
+		),
+		toCase(
+			"",
+			checkRow("dns", map[string]string{"name": "nas.corp.example", "rrtype": "AAAA"}),
+			"dns:nas.corp.example|AAAA",
+		),
+		toCase(
+			"",
+			checkRow("dns", map[string]string{"name": "nas.corp.example", "rrtype": "AAAA", "expect": "fd00::50"}),
+			"dns:nas.corp.example|AAAA|fd00::50",
+		),
 		toCase("", checkRow("tcp", nil), "tcp:"),
 		toCase(
 			"10.20.0.50",
@@ -122,6 +139,37 @@ func TestUICheckConversion(t *testing.T) {
 		fromCase("", "key-expiry:36h", checkRow("key-expiry", map[string]string{"window": "36h"})),
 		fromCase("", "key-expiry:|warn", checkRow("custom", map[string]string{"raw": "key-expiry:|warn"})),
 		fromCase("", "key-expiry:2w", checkRow("custom", map[string]string{"raw": "key-expiry:2w"})),
+		fromCase("", "dns:nas.corp.example", checkRow("dns", map[string]string{"name": "nas.corp.example"})),
+		fromCase(
+			"",
+			"dns:nas.corp.example|A|10.20.0.50",
+			checkRow("dns", map[string]string{"name": "nas.corp.example", "expect": "10.20.0.50"}),
+		),
+		fromCase(
+			"",
+			"dns:nas.corp.example|AAAA",
+			checkRow("dns", map[string]string{"name": "nas.corp.example", "rrtype": "AAAA"}),
+		),
+		fromCase(
+			"",
+			"dns:nas.corp.example|AAAA|fd00::50",
+			checkRow("dns", map[string]string{"name": "nas.corp.example", "rrtype": "AAAA", "expect": "fd00::50"}),
+		),
+		fromCase(
+			"",
+			"dns:nas.corp.example|aaaa",
+			checkRow("custom", map[string]string{"raw": "dns:nas.corp.example|aaaa"}),
+		),
+		fromCase(
+			"",
+			"dns:nas.corp.example|A",
+			checkRow("custom", map[string]string{"raw": "dns:nas.corp.example|A"}),
+		),
+		fromCase(
+			"",
+			"dns:nas.corp.example|MX",
+			checkRow("custom", map[string]string{"raw": "dns:nas.corp.example|MX"}),
+		),
 		fromCase("", "snmp:1", checkRow("custom", map[string]string{"raw": "snmp:1"})),
 		fromCase(
 			"10.20.0.50",
@@ -175,6 +223,8 @@ func TestUICheckRoundTrip(t *testing.T) {
 	strs := []string{
 		"icmp", "tsping", "tcp:445", "tcp:70000", "tls:443", "tls:443|14d", "tls:443|3d|page", "tls:443|2w",
 		"key-expiry", "key-expiry:14d", "key-expiry:3d|page", "key-expiry:2w",
+		"dns:nas.corp.example", "dns:nas.corp.example|A|10.20.0.50", "dns:nas.corp.example|AAAA",
+		"dns:nas.corp.example|AAAA|fd00::50", "dns:nas.corp.example|aaaa", "dns:nas.corp.example|A",
 		"snmp:1", "tcp:x",
 		"http:https://10.20.0.50:5001/|DSM", "http:http://10.20.0.50/", "http:http://10.20.0.50:80/status?x=1|ok",
 		"http:http://other.lab/", "http:http://10.20.0.50/#f",

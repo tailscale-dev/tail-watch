@@ -50,11 +50,12 @@
 				],
 			},
 		},
-		// Subnet targets, including the test router's 10.10.50.1.
+		// Subnet targets, including the test router's 10.10.50.1 and the
+		// fx-dns fixture on 10.10.53.1.
 		{
 			"src": ["tag:monitor"],
 			"dst": ["10.10.0.0/16"],
-			"ip":  ["icmp:*"],
+			"ip":  ["icmp:*", "udp:53", "tcp:53"],
 		},
 	],
 }

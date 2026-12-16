@@ -13,11 +13,13 @@
 ## Layout
 
 - Collector code is `package main` in `cmd/tail-watch/`: `main.go`, `netenv.go`,
-  `config.go`, `checks.go`, `results.go`, `presence.go`, `classify.go`,
-  `learn.go`, `alert.go` (plus `alert_emit.go`, `alert_flap.go`,
-  `alert_graph.go`, `alert_target.go`, `alert_log.go`), `recheck.go`,
-  `authz.go` (roles, `WhoIs` caller resolution and the role decision), and
-  `setec.go` (the in-memory setec store and `collector.setec` validation).
+  `config.go`, `checks.go`, `dns.go` (`dns:` queries the target's resolver, or
+  tailscaled at `100.100.100.100` and `fd7a:115c:a1e0::53`), `results.go`,
+  `presence.go`, `classify.go`, `learn.go`, `alert.go` (plus `alert_emit.go`,
+  `alert_flap.go`, `alert_graph.go`, `alert_target.go`, `alert_log.go`),
+  `recheck.go`, `authz.go` (roles, `WhoIs` caller resolution and the role
+  decision), and `setec.go` (the in-memory setec store and `collector.setec`
+  validation).
   Tests sit next to that code.
   The binary is `tail-watch`. Prometheus series use the `tailwatch_` prefix
   because metric names cannot contain a hyphen.
@@ -316,9 +318,10 @@
   fails with `exec format error`. Passed live on 2026-10-17 (about 2 minutes). The collector's
   tailscale node needs `TS_ACCEPT_DNS` on (`TS_LIVE_ACCEPT_DNS`) to resolve its name.
 - `live-stack.sh` also starts `fx-tls` (nginx on 8443 in `fx-http`'s namespace, self-signed
-  certificate valid `TS_FX_TLS_DAYS` days, default 10) and `receiver` (a webhook and
-  heartbeat sink on `127.0.0.1:9200` beside the collector, logging to `/tmp/events.log`).
-  The live tests start neither. Run compose against the stack with
+  certificate valid `TS_FX_TLS_DAYS` days, default 10), `fx-dns` (UDP DNS on port 53 in
+  `lan-router`'s namespace; the zone file is re-read on each query) and `receiver` (a webhook
+  and heartbeat sink on `127.0.0.1:9200` beside the collector, logging to `/tmp/events.log`).
+  The live tests start none of these. Run compose against the stack with
   `scripts/live-stack.sh compose ...`: plain `docker compose` cannot parse the files
   without the `TS_KEY_*` variables.
 - `TestLiveAuthzWhoIs` (`TAIL_WATCH_LIVE_AUTHZ=1`, caller in `TAIL_WATCH_LIVE_CALLER`)
