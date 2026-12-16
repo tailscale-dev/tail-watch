@@ -1,0 +1,57 @@
+# Tasks
+
+## 1. HTTP check options
+
+- [x] 1.1 Move the HTTP check (`httpCheck`, its errors, `Run`) into a new `cmd/tail-watch/checks_http.go` and add `parseHTTPCheck`; `checks.go` keeps only a one-line `http:` branch
+- [x] 1.2 Legacy parse: a remainder starting with `http://` or `https://` (ignoring case) parses exactly as today in `checks_http.go`
+- [x] 1.3 Options parse: `status=` and `method=` tokens before the URL, each at most once, any order, unknown keys rejected, in `checks_http.go`
+- [x] 1.4 Compatibility table in `checks_http_test.go`: existing strings (including `|302`, `|HEAD`, `|a|b`, `|status=401`, upper-case scheme, IPv6, space in path) keep URL, text and `String()`; every new form errors under the legacy parser
+- [x] 1.5 Option parse table in `checks_http_test.go`: valid forms, unknown and repeated options, missing URL
+
+## 2. Expected status
+
+- [x] 2.1 Status set parse (codes 200 to 599, classes `2xx` to `5xx`, no empty or duplicate entry) and match in `checks_http.go`
+- [x] 2.2 Mismatch error `HTTP status <code>, want <set>`; the default error stays `HTTP status <code>`; both stay `*httpStatusError`
+- [x] 2.3 `httptest` runs in `checks_http_test.go`: `401` expected, `302` expected and not followed, `200` against `status=302`, class and list, default unchanged
+- [x] 2.4 `classify_test.go`: a status-set mismatch classifies as `errHTTP` and `service`, like the default mismatch
+
+## 3. HEAD
+
+- [x] 3.1 `method=GET|HEAD`; `HEAD` reads no body; `HEAD` with body text rejected in `checks_http.go`
+- [x] 3.2 Tests in `checks_http_test.go`: the server sees `HEAD`; `method=head` and `HEAD` with text rejected
+
+## 4. Request headers
+
+- [x] 4.1 `http_headers` on `rawTarget` (`config.go`) and `Target.HTTPHeaders` (sorted name and value pairs); validation (names, values, duplicates, credential and framing denylist, no `http:` check) with errors naming the target and header, never the value
+- [x] 4.2 `httpCheck.Run` sends `t.HTTPHeaders`; `Host` sets `req.Host`
+- [x] 4.3 `exhaustruct`: add `HTTPHeaders: nil` to every `Target` literal (`classify.go`, `learn.go`, `incidents.go`, tests); deep-copy in `copyTarget`
+- [x] 4.4 Tests in `config_test.go` and `checks_http_test.go`: each rejection rule, the value absent from every error, headers reach the server, `Host` override, headers absent from `Result.Check`
+
+## 5. Monitor API
+
+- [x] 5.1 `http_headers` on `dynamicTarget` (`dynamic.go`) and `monitorView` (`monitor_api.go`), mapped both ways
+- [x] 5.2 Tests in `monitor_api_test.go`: create and list round trip, 422 on `http_headers` without the value, probe runs status, method and headers
+
+## 6. Monitor UI
+
+- [x] 6.1 HTTP row expected-status input and method select; `checkToString` and `checkFromString` canonical options in `ui/app.js`
+- [x] 6.2 `ui_checks_test.go`: every new form round trips to a typed row; old forms unchanged; non-canonical forms become Custom rows
+- [x] 6.3 HTTP headers textarea in `ui/index.html`; `headersToText` and `headersFromText` in a pure block of `ui/app.js`; field error display
+- [x] 6.4 `ui_checks_test.go` (or a new pure-block test): header text parse and format, malformed line
+- [x] 6.5 Playwright in `ui_browser_test.go`: build a row with status and HEAD and see the sent string; edit round trip; headers round trip; HEAD with text error on its row; malformed header line
+
+## 7. Docs and live stack
+
+- [x] 7.1 `docs/reference/checks.md`: options, status set, HEAD, redirect behavior, `http_headers` and its restrictions
+- [x] 7.2 `docs/reference/config.md`: `http_headers` row and example
+- [x] 7.3 `CHANGELOG.md` Unreleased Added entry
+- [x] 7.4 Root `README.md` checks bullet: name expected status for `http`
+- [x] 7.5 `scripts/live-stack.sh` nginx fixture: `/admin` 302, `/private` 401, `/needs-header` 403 without `X-Tail-Watch-Probe: demo`; `testdata/live-stack-demo.yaml` target using them
+
+## 8. Validation
+
+- [x] 8.1 `go build ./...`, `go vet ./...`, `go test ./...` (`mise run check`)
+- [x] 8.2 golangci-lint (`mise run lint`)
+- [x] 8.3 `govulncheck ./...` (`mise run vulncheck`)
+- [x] 8.4 markdownlint-cli2 0.24.2 on docs, examples and root Markdown
+- [x] 8.5 `openspec validate add-http-assertions --strict` and `openspec validate --specs --strict`
