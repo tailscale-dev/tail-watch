@@ -327,6 +327,26 @@ func TestSilenceDeleteReleasesWithinOneTick(t *testing.T) {
 	}
 }
 
+func TestSilenceReleaseSkipsRemovedTarget(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	start := e.h.clock.Now()
+	e.silenceUntil(t, start.Add(2*time.Hour))
+	e.h.n.ObserveTransition(downTransition(1, start))
+	waitSilenced(t, e.h, EventDown)
+	snap := namedSnap("nyc-nas", 2, StateDown, start, start)
+	snap.Removed = true
+	e.h.alert.setSnapshot(snap)
+	if _, err := e.store.remove("nyc-nas"); err != nil {
+		t.Fatal(err)
+	}
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 3)
+	waitAck(t, e.h.alert, snap.Name, snap.Sequence)
+	if e.sink.callCount() != 0 || len(e.h.n.openIncidents()) != 0 {
+		t.Fatalf("removed target was paged: calls %d incidents %d", e.sink.callCount(), len(e.h.n.openIncidents()))
+	}
+}
+
 // setCleanSnapshot stores s without a dirty mark. Reconcile applies only
 // dirty snapshots, so a release has to record the sequence itself.
 func setCleanSnapshot(t *testing.T, f *fakeAlerts, s alertSnapshot) {
