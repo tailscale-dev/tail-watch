@@ -911,3 +911,174 @@ func TestUIBrowserKeyExpiryNonTailscaleIPRejected(t *testing.T) {
 		t.Errorf("row error = %q, want non-Tailscale IP", msg)
 	}
 }
+
+func TestUIBrowserHTTPStatusAndMethod(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	probe := probeOK
+	stubProbe(t, page, &probe)
+	startAdd(t, page, "web", "10.20.0.50")
+	i := addCheck(t, page, "http")
+	choose(t, checkRowLoc(page, i).Locator(".check-scheme"), "https")
+	fillRow(t, page, i, "path", "/admin")
+	fillRow(t, page, i, "status", "302,401")
+	choose(t, checkRowLoc(page, i).Locator(".check-method"), "HEAD")
+	save(t, page)
+	wantSaved(t, page, "web", "http:status=302,401 method=HEAD https://10.20.0.50/admin")
+}
+
+func TestUIBrowserHTTPEditRoundTrip(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	probe := probeOK
+	stubProbe(t, page, &probe)
+	startAdd(t, page, "web", "10.20.0.50")
+	i := addCheck(t, page, "http")
+	choose(t, checkRowLoc(page, i).Locator(".check-scheme"), "https")
+	fillRow(t, page, i, "path", "/admin")
+	fillRow(t, page, i, "status", "401")
+	choose(t, checkRowLoc(page, i).Locator(".check-method"), "HEAD")
+	save(t, page)
+	want := "http:status=401 method=HEAD https://10.20.0.50/admin"
+	wantSaved(t, page, "web", want)
+
+	if err := page.Locator(`button[aria-label="Edit web"]`).Click(); err != nil {
+		t.Fatal(err)
+	}
+	row := checkRowLoc(page, 0)
+	if status, _ := row.Locator(".check-status").InputValue(); status != "401" {
+		t.Errorf("status = %q", status)
+	}
+	if method, _ := row.Locator(".check-method").InputValue(); method != "HEAD" {
+		t.Errorf("method = %q", method)
+	}
+	if scheme, _ := row.Locator(".check-scheme").InputValue(); scheme != "https" {
+		t.Errorf("scheme = %q", scheme)
+	}
+	if path, _ := row.Locator(".check-path").InputValue(); path != "/admin" {
+		t.Errorf("path = %q", path)
+	}
+	save(t, page)
+	wantSaved(t, page, "web", want)
+}
+
+func TestUIBrowserHTTPHeadersRoundTrip(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	probe := probeOK
+	stubProbe(t, page, &probe)
+	startAdd(t, page, "web", "10.20.0.50")
+	addCheck(t, page, "http")
+	fill(t, page, "#f-http_headers", "X-Tail-Watch-Probe: demo\nAccept: text/html")
+	save(t, page)
+	wantSaved(t, page, "web", "http:http://10.20.0.50/")
+
+	raw, err := page.Evaluate(`fetch("/api/v1/targets").then((r) => r.text())`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []struct {
+		Name        string            `json:"name"`
+		HTTPHeaders map[string]string `json:"http_headers"`
+	}
+	if err = json.Unmarshal([]byte(raw.(string)), &list); err != nil {
+		t.Fatal(err)
+	}
+	var headers map[string]string
+	for _, m := range list {
+		if m.Name == "web" {
+			headers = m.HTTPHeaders
+		}
+	}
+	if headers["Accept"] != "text/html" || headers["X-Tail-Watch-Probe"] != "demo" {
+		t.Fatalf("headers %v", headers)
+	}
+
+	if err = page.Locator(`button[aria-label="Edit web"]`).Click(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := page.Locator("#f-http_headers").InputValue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "Accept: text/html\nX-Tail-Watch-Probe: demo" {
+		t.Errorf("textarea = %q", got)
+	}
+}
+
+func TestUIBrowserHTTPHeadWithText(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	startAdd(t, page, "web", "10.20.0.50")
+	i := addCheck(t, page, "http")
+	choose(t, checkRowLoc(page, i).Locator(".check-method"), "HEAD")
+	fillRow(t, page, i, "text", "ok")
+	save(t, page)
+	row := checkRowLoc(page, i)
+	if err := row.Locator(".check-error").WaitFor(); err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := row.Locator(".check-error").TextContent()
+	if !strings.Contains(msg, "body text cannot be used with HEAD") {
+		t.Errorf("row error = %q", msg)
+	}
+	if got := savedChecks(t, page, "web"); got != nil {
+		t.Fatalf("saved %v", got)
+	}
+}
+
+func TestUIBrowserMalformedHTTPHeaderSendsNothing(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	startAdd(t, page, "web", "10.20.0.50")
+	addCheck(t, page, "http")
+	fill(t, page, "#f-http_headers", "Not a header")
+	writes := recordTargetWrites(page)
+	var probes atomic.Int32
+	page.OnRequest(func(r playwright.Request) {
+		if r.Method() != http.MethodGet && strings.HasSuffix(r.URL(), "/api/v1/probe") {
+			probes.Add(1)
+		}
+	})
+	save(t, page)
+	loc := page.Locator(`.field[data-field="http_headers"] > .error`)
+	if err := loc.WaitFor(); err != nil {
+		t.Fatal(err)
+	}
+	if msg, _ := loc.TextContent(); !strings.Contains(msg, "line 1") {
+		t.Errorf("field error = %q", msg)
+	}
+	if n := writes.Load(); n != 0 {
+		t.Errorf("%d target writes", n)
+	}
+	if n := probes.Load(); n != 0 {
+		t.Errorf("%d probe requests", n)
+	}
+	if got := savedChecks(t, page, "web"); got != nil {
+		t.Fatalf("saved %v", got)
+	}
+}
+
+func TestUIBrowserHTTPHeaderRejectedByServer(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	startAdd(t, page, "web", "10.20.0.50")
+	addCheck(t, page, "http")
+	fill(t, page, "#f-http_headers", "Authorization: Bearer abc")
+	writes := recordTargetWrites(page)
+	save(t, page)
+	loc := page.Locator(`.field[data-field="http_headers"] > .error`)
+	if err := loc.WaitFor(); err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := loc.TextContent()
+	if !strings.Contains(msg, "Authorization") || strings.Contains(msg, "Bearer abc") {
+		t.Errorf("field error = %q", msg)
+	}
+	if n := writes.Load(); n != 0 {
+		t.Errorf("%d target writes", n)
+	}
+	if got := savedChecks(t, page, "web"); got != nil {
+		t.Fatalf("saved %v", got)
+	}
+}

@@ -36,6 +36,8 @@ type dynamicTarget struct {
 	FlapWindow       string   `json:"flap_window,omitempty"`
 	Network          string   `json:"network,omitempty"`
 	Checks           []string `json:"checks"`
+
+	HTTPHeaders map[string]string `json:"http_headers,omitempty"`
 }
 
 // raw converts to the YAML-shaped target the config loader validates.
@@ -48,6 +50,7 @@ func (d dynamicTarget) raw() rawTarget {
 		Route:            d.Route,
 		Parent:           d.Parent,
 		InsecureTLS:      d.InsecureTLS,
+		HTTPHeaders:      d.HTTPHeaders,
 		Interval:         durationFromString(d.Interval),
 		Timeout:          durationFromString(d.Timeout),
 		FailThreshold:    d.FailThreshold,

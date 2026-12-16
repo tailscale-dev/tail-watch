@@ -76,6 +76,8 @@ targets:
     severity: warn
     parent: nyc-router
     insecure_tls: true
+    http_headers:
+      Accept: text/html
     checks:
       - icmp
       - tcp:445
@@ -243,6 +245,7 @@ Constraints are checked on each target after defaults and overrides are merged.
 | `network` | string | no | `tailnet` | `tailnet` or `local`. |
 | `parent` | string | no | empty | Name of another target whose only check is `icmp` or `tsping`. |
 | `insecure_tls` | bool | no | `false` | Skip certificate verification for `http:` and `tls:` checks on this target. A `tls:` check still enforces the leaf's dates. |
+| `http_headers` | map of string to string | no | empty | Non-secret headers added to every `http:` check on this target. See [`http:<url>`](checks.md#httpurl). |
 | `interval` | duration | no | `defaults.interval` | Time between runs of each check. |
 | `timeout` | duration | no | `defaults.timeout` | Per-run cancellation time. |
 | `fail_threshold` | integer | no | `defaults.fail_threshold` | Consecutive failures that mark the target `DOWN`. |

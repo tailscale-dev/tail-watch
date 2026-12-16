@@ -141,7 +141,7 @@ func TestPayloadGolden(t *testing.T) {
 		Dynamic: false,
 		Name:    "nyc-router", Addr: "100.64.0.9", Site: "nyc", Severity: SeverityPage, Implicit: true,
 		Parent: "", InsecureTLS: false, Interval: 0, Timeout: 0, FailThreshold: 0, RecoverThreshold: 0,
-		FlapLimit: 0, FlapWindow: 0, Network: "", Checks: nil, StableID: "", NodeID: 0, Route: "",
+		FlapLimit: 0, FlapWindow: 0, Network: "", Checks: nil, StableID: "", NodeID: 0, Route: "", HTTPHeaders: nil,
 	}
 	implicit.Layer = layerUnrouted
 	implicit.Dependents = []string{"nyc-nas", "nyc-cam"}
@@ -306,6 +306,7 @@ func TestMapTransition(t *testing.T) {
 				Severity:         SeverityPage,
 				Parent:           "",
 				InsecureTLS:      false,
+				HTTPHeaders:      nil,
 				Interval:         0,
 				Timeout:          0,
 				FailThreshold:    0,

@@ -1108,3 +1108,32 @@ collector:
 		t.Fatalf("invalid: code %d\n%s%s", code, stdout.String(), stderr.String())
 	}
 }
+
+func TestHTTPHeadersFromYAML(t *testing.T) {
+	t.Parallel()
+	cfg, err := parseConfig([]byte(`
+targets:
+  - name: nas
+    addr: 10.20.0.50
+    http_headers:
+      Host: admin.internal
+      Accept: text/html
+    checks: ["http:http://10.20.0.50/"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.Targets[0].HTTPHeaders
+	want := []httpHeader{
+		{Name: "Accept", Value: "text/html"},
+		{Name: "Host", Value: "admin.internal"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("%+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("header %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}

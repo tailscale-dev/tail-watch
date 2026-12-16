@@ -141,6 +141,8 @@ type monitorView struct {
 	// Definition is the stored entry of a UI monitor, so an edit starts from
 	// what the operator typed rather than from resolved defaults.
 	Definition *dynamicTarget `json:"definition,omitempty"`
+
+	HTTPHeaders map[string]string `json:"http_headers,omitempty"`
 }
 
 func viewOf(t Target) monitorView {
@@ -155,6 +157,7 @@ func viewOf(t Target) monitorView {
 	return monitorView{
 		Name: t.Name, Addr: t.Addr, Site: t.Site, Severity: string(t.Severity), Route: t.Route, Parent: t.Parent,
 		InsecureTLS: t.InsecureTLS, Interval: t.Interval.String(), Timeout: t.Timeout.String(),
+		HTTPHeaders:   headerMap(t.HTTPHeaders),
 		FailThreshold: t.FailThreshold, RecoverThreshold: t.RecoverThreshold, FlapLimit: t.FlapLimit,
 		FlapWindow: t.FlapWindow.String(), Network: string(t.Network), Checks: checks,
 		Source: source, Readonly: !t.Dynamic, State: "", Dependents: nil, Definition: nil,

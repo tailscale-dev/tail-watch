@@ -400,7 +400,7 @@ func (c *classifier) newImplicit(peer peerInfo, deps []*Target) *Target {
 		NodeID:   peer.NodeID,
 
 		Parent:      "",
-		InsecureTLS: false, Route: "",
+		InsecureTLS: false, HTTPHeaders: nil, Route: "",
 	}
 	st := &implicitState{target: t,
 		restored:    false,

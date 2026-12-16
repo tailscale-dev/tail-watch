@@ -21,6 +21,11 @@
   Tests sit next to that code.
   The binary is `tail-watch`. Prometheus series use the `tailwatch_` prefix
   because metric names cannot contain a hyphen.
+- An `http:` check lives in `checks_http.go`. A remainder that does not start
+  with `http://` or `https://`, ignoring case, takes `status=` and
+  `method=GET|HEAD`. A remainder that does keeps the old parse. `http_headers`
+  adds non-secret headers to every `http:` check on the target. Values are
+  never logged, and `Host` sets `req.Host`.
 - The monitor UI is off unless `--ui` or `collector.ui`: `dynamic.go` (`targets.json`
   store and startup merge), `monitor_api.go` (manager and handlers, one mutex,
   persist then apply), `monitor_routes.go` (route create, replace and delete,
@@ -281,7 +286,8 @@
   Field errors are scoped to the open form, because both forms use
   `data-field="name"`.
 - `ui_checks_test.go` runs the `// --- check conversion` block of `app.js` (`checkToString`,
-  `checkFromString`) under bun or node, so keep that block free of DOM access. Check rows
+  `checkFromString`) and the `// --- http headers` block (`headersToText`,
+  `headersFromText`) under bun or node, so keep both blocks free of DOM access. Check rows
   are the form's view of the check strings: the API and `targets.json` are unchanged, rows
   are never dropped on submit so a server `checks[i]` error is row `i`, and an HTTP row's
   host always comes from Address.
@@ -318,6 +324,8 @@
 - `live-stack.sh` also starts `fx-tls` (nginx on 8443 in `fx-http`'s namespace, self-signed
   certificate valid `TS_FX_TLS_DAYS` days, default 10) and `receiver` (a webhook and
   heartbeat sink on `127.0.0.1:9200` beside the collector, logging to `/tmp/events.log`).
+  nginx answers `/admin` with 302, `/private` with 401, and `/needs-header` with 200
+  only when `X-Tail-Watch-Probe` is `demo`. The demo target `web-admin` checks those.
   The live tests start neither. Run compose against the stack with
   `scripts/live-stack.sh compose ...`: plain `docker compose` cannot parse the files
   without the `TS_KEY_*` variables.
