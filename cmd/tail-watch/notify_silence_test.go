@@ -657,6 +657,13 @@ func isWithheld(n *notifier, name string) bool {
 	return n.withheld[name]
 }
 
+func flapWatermark(n *notifier, name string) (uint64, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	rel, ok := n.flapReleased[name]
+	return rel, ok
+}
+
 func TestSilenceEndWhileFlappingSendsFlapping(t *testing.T) {
 	t.Parallel()
 	e, down := startFlapSilence(t)
@@ -922,6 +929,134 @@ func TestSilenceFlapReleaseKeepsOpenIncident(t *testing.T) {
 	if len(open) != 1 || open[0].ID != warn.ID || open[0].Down.Severity != SeverityWarn {
 		t.Fatalf("open %+v", open)
 	}
+}
+
+func TestSilenceFlapCoverageSurvivesMonitorEdit(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.silenceUntil(t, now.Add(time.Hour))
+	down := downTransition(1, now)
+	e.h.n.ObserveTransition(down)
+	waitSilenced(t, e.h, EventDown)
+	endSilence(t, e)
+	setCleanSnapshot(t, e.h.alert, midFlapSnapshot(down, 4))
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	if got := deliveredEvents(t, e.sink); len(got) != 1 || got[0].Type != EventFlapping {
+		t.Fatalf("flap %+v", got)
+	}
+	e.h.n.closeRemoved("nyc-nas")
+	e.h.n.ObserveTransition(downTransition(3, now))
+	barrier := upTransition(5, e.h.clock.Now())
+	barrier.Target.Name = "barrier"
+	e.h.n.ObserveTransition(barrier)
+	waitAck(t, e.h.alert, "barrier", 5)
+	if open := e.h.n.openIncidents(); len(open) != 0 {
+		t.Fatalf("open %+v", open)
+	}
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 1 || got[0].Type != EventFlapping {
+		t.Fatalf("events %+v", got)
+	}
+}
+
+func TestSilenceFlapReleaseDropsQueuedEscalation(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.h.n.ObserveTransition(tieredTransition(t, 1, StateUp, warnTier, now))
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	warn := deliveredEvents(t, e.sink)[0]
+	e.silenceUntil(t, now.Add(time.Hour))
+	e.h.n.ObserveTransition(tieredTransition(t, 2, StateDown, pageTier, now))
+	waitSilenced(t, e.h, EventDown)
+	endSilence(t, e)
+	flap := tieredTransition(t, 5, StateDown, pageTier, now)
+	setCleanSnapshot(t, e.h.alert, midFlapSnapshot(flap, 5))
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+	e.h.n.ObserveTransition(tieredTransition(t, 4, StateDown, pageTier, now))
+	barrier := upTransition(6, e.h.clock.Now())
+	barrier.Target.Name = "barrier"
+	e.h.n.ObserveTransition(barrier)
+	waitAck(t, e.h.alert, "barrier", 6)
+	open := e.h.n.openIncidents()
+	if len(open) != 1 || open[0].ID != warn.ID || open[0].Down.Severity != SeverityWarn {
+		t.Fatalf("open %+v", open)
+	}
+	eventually(t, func() bool { return e.sink.callCount() == 2 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 2 || got[0].Type != EventDown || got[0].ID != warn.ID || got[0].Severity != SeverityWarn {
+		t.Fatalf("warn down %+v", got)
+	}
+	if got[1].Type != EventFlapping {
+		t.Fatalf("flap %+v", got[1])
+	}
+}
+
+func TestSilenceFlapWatermarkIsCleared(t *testing.T) {
+	t.Parallel()
+	t.Run("later transition", func(t *testing.T) {
+		t.Parallel()
+		e := startSilenced(t, 0)
+		now := e.h.clock.Now()
+		e.silenceUntil(t, now.Add(time.Hour))
+		down := downTransition(1, now)
+		e.h.n.ObserveTransition(down)
+		waitSilenced(t, e.h, EventDown)
+		endSilence(t, e)
+		setCleanSnapshot(t, e.h.alert, midFlapSnapshot(down, 4))
+		e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+		if rel, ok := flapWatermark(e.h.n, down.Target.Name); !ok || rel != 4 {
+			t.Fatalf("watermark %d present %v", rel, ok)
+		}
+		up := upTransition(6, e.h.clock.Now())
+		up.Flapping = false
+		e.h.n.ObserveTransition(up)
+		waitAck(t, e.h.alert, up.Target.Name, 6)
+		if _, ok := flapWatermark(e.h.n, up.Target.Name); ok {
+			t.Fatal("watermark remained")
+		}
+	})
+	t.Run("removal", func(t *testing.T) {
+		t.Parallel()
+		e := startSilenced(t, 0)
+		now := e.h.clock.Now()
+		e.h.n.ObserveTransition(tieredTransition(t, 1, StateUp, warnTier, now))
+		eventually(t, func() bool { return e.sink.callCount() == 1 })
+		warn := deliveredEvents(t, e.sink)[0]
+		e.silenceUntil(t, now.Add(time.Hour))
+		e.h.n.ObserveTransition(tieredTransition(t, 2, StateDown, pageTier, now))
+		waitSilenced(t, e.h, EventDown)
+		endSilence(t, e)
+		flap := tieredTransition(t, 4, StateDown, pageTier, now)
+		setCleanSnapshot(t, e.h.alert, midFlapSnapshot(flap, 4))
+		e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+		if rel, ok := flapWatermark(e.h.n, warn.Target.Name); !ok || rel != 4 {
+			t.Fatalf("watermark %d present %v", rel, ok)
+		}
+		// Sequence 4 is above the reconciled down and not past the watermark,
+		// so the removal itself has to drop the watermark.
+		removed := namedSnap(warn.Target.Name, 4, StateDown, now, now)
+		removed.Removed = true
+		e.h.alert.setSnapshot(removed)
+		e.h.clock.Advance(reconcileInterval)
+		eventually(t, func() bool { return e.sink.callCount() == 3 })
+		if _, ok := flapWatermark(e.h.n, warn.Target.Name); ok {
+			t.Fatal("watermark remained")
+		}
+		if open := e.h.n.openIncidents(); len(open) != 0 {
+			t.Fatalf("open %+v", open)
+		}
+		got := deliveredEvents(t, e.sink)
+		if len(got) != 3 || got[0].ID != warn.ID || got[0].Type != EventDown || got[1].Type != EventFlapping {
+			t.Fatalf("events %+v", got)
+		}
+		if got[2].Type != EventRecovered || got[2].Reason != reasonRemoved || got[2].DownEventID != warn.ID {
+			t.Fatalf("removed %+v", got[2])
+		}
+	})
 }
 
 func TestEscalateUsesCallersRouteTable(t *testing.T) {

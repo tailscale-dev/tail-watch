@@ -640,9 +640,14 @@ func (n *notifier) openIncidents() []incident {
 
 // closeRemoved closes name's open incident with reason removed, as when a
 // configured target was deleted from the config while tail-watch was stopped.
+// The flap-release watermark is folded into the reconciled sequence first:
+// deleting it alone would let a down still queued below it open an incident.
 func (n *notifier) closeRemoved(name string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if watermark, ok := n.flapReleased[name]; ok {
+		n.reconciled[name] = max(n.reconciled[name], watermark)
+	}
 	delete(n.flapReleased, name)
 	if inc := n.b.openIncidentFor(name); inc != nil && n.closeLocked(inc, n.clock.Now(), nil, reasonRemoved) {
 		n.commitLocked()
