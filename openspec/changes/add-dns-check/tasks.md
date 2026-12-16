@@ -39,4 +39,4 @@
 - [x] 7.1 `go build ./...`, `go vet ./...`, `go test ./...` (with the Playwright UI tests), `golangci-lint run`, `mise run vulncheck`
 - [x] 7.2 `openspec validate add-dns-check --strict` and `openspec validate --specs --strict`
 - [x] 7.3 `markdownlint-cli2@0.24.2`, `shellcheck scripts/live-stack.sh`, `git diff --check`
-- [ ] 7.4 Live check on the `tw-dns` stack per `design.md` "Live-Tailnet Verification"
+- [x] 7.4 Live check on the `tw-dns` stack per `design.md` "Live-Tailnet Verification"

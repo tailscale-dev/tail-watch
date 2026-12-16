@@ -20,6 +20,7 @@ const (
 
 func TestParseDNSCheck(t *testing.T) {
 	t.Parallel()
+	label63 := strings.Repeat("x", dnsLabelMax)
 	tests := []struct {
 		in     string
 		qtype  dnsmessage.Type
@@ -53,6 +54,10 @@ func TestParseDNSCheck(t *testing.T) {
 			in: "dns:nas.corp|AAAA|FD00:0:0:0:0:0:0:50", qtype: dnsmessage.TypeAAAA,
 			expect: "fd00::50", key: "dns:nas.corp|AAAA|fd00::50",
 		},
+		{
+			in: "dns:a." + label63, qtype: dnsmessage.TypeA, expect: "",
+			key: "dns:a." + label63 + "|A|",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {
@@ -64,6 +69,7 @@ func TestParseDNSCheck(t *testing.T) {
 
 func TestParseDNSCheckInvalid(t *testing.T) {
 	t.Parallel()
+	label64 := strings.Repeat("x", dnsLabelMax+1)
 	tests := []struct {
 		in  string
 		err string
@@ -85,6 +91,10 @@ func TestParseDNSCheckInvalid(t *testing.T) {
 		{in: "dns:nas.corp|A|", err: "invalid DNS expected address"},
 		{in: "dns:nas.corp|A|10.0.0.1|extra", err: "invalid DNS check"},
 		{in: "dns:nas.corp||10.0.0.1", err: "invalid DNS record type"},
+		{in: "dns:a." + label64, err: "label longer than 63 bytes"},
+		{in: "dns:.nas.corp", err: "leading dot"},
+		{in: "dns:a..", err: "empty label"},
+		{in: "dns:nas.corp|AAAA|fe80::1%eth0", err: "must not have a zone"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {
@@ -185,7 +195,7 @@ func TestDNSRun(t *testing.T) {
 	t.Run("malformed", func(t *testing.T) {
 		t.Parallel()
 		_, err := runDNS(t, "dns:nas.corp.example", malformedScript())
-		assertDNSText(t, err, "DNS bad response from 127.0.0.1:")
+		assertDNSText(t, err, "DNS bad response from 127.0.0.1 for nas.corp.example (A):")
 	})
 	t.Run("mismatched id", func(t *testing.T) {
 		t.Parallel()
@@ -216,6 +226,39 @@ func TestDNSRun(t *testing.T) {
 			t.Fatalf("timeout typed as an answer: %v", err)
 		}
 	})
+}
+
+func TestDNSRecursionDesired(t *testing.T) {
+	t.Parallel()
+	a50 := dnsA(netip.MustParseAddr("10.20.0.50"))
+	got := make(chan bool, 1)
+	script := func(h dnsmessage.Header, q dnsmessage.Question) ([][]byte, []byte) {
+		select {
+		case got <- h.RecursionDesired:
+		default:
+		}
+		answer := answersScript(dnsmessage.RCodeSuccess, []dnsmessage.Resource{a50})
+		return answer(h, q)
+	}
+	res, err := runDNS(t, "dns:nas.corp.example", script)
+	assertDNSPass(t, res, err)
+	select {
+	case rd := <-got:
+		if !rd {
+			t.Fatal("RecursionDesired is false")
+		}
+	default:
+		t.Fatal("query header was not recorded")
+	}
+}
+
+func TestDNSMismatchedQuestion(t *testing.T) {
+	t.Parallel()
+	a50 := dnsA(netip.MustParseAddr("10.20.0.50"))
+	_, err := runDNS(t, "dns:nas.corp.example", wrongQuestionScript([]dnsmessage.Resource{a50}))
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func assertDNSPass(t *testing.T, res Result, err error) {
@@ -313,7 +356,7 @@ func runDNS(t *testing.T, spec string, script dnsScript) (Result, error) {
 	return chk.Run(ctx, new(kernelEnv), tlsTarget(host, false))
 }
 
-type dnsScript func(id uint16, q dnsmessage.Question) (udp [][]byte, tcp []byte)
+type dnsScript func(h dnsmessage.Header, q dnsmessage.Question) (udp [][]byte, tcp []byte)
 
 func startDNS(t *testing.T, script dnsScript) (string, int) {
 	t.Helper()
@@ -347,11 +390,11 @@ func serveDNSUDP(pc *net.UDPConn, script dnsScript) {
 		if err != nil {
 			return
 		}
-		id, q, ok := dnsQueryOf(buf[:n])
+		h, q, ok := dnsQueryOf(buf[:n])
 		if !ok {
 			continue
 		}
-		pkts, _ := script(id, q)
+		pkts, _ := script(h, q)
 		for _, pkt := range pkts {
 			_, _ = pc.WriteToUDP(pkt, raddr)
 		}
@@ -374,29 +417,30 @@ func handleDNSTCP(conn net.Conn, script dnsScript) {
 	if err != nil {
 		return
 	}
-	id, q, ok := dnsQueryOf(raw)
+	h, q, ok := dnsQueryOf(raw)
 	if !ok {
 		return
 	}
-	_, pkt := script(id, q)
+	_, pkt := script(h, q)
 	if pkt == nil {
 		return
 	}
 	_ = writeDNSMessage(conn, pkt, true)
 }
 
-func dnsQueryOf(raw []byte) (uint16, dnsmessage.Question, bool) {
+func dnsQueryOf(raw []byte) (dnsmessage.Header, dnsmessage.Question, bool) {
 	var msg dnsmessage.Message
 	if err := msg.Unpack(raw); err != nil || len(msg.Questions) == 0 {
+		var h dnsmessage.Header
 		var q dnsmessage.Question
-		return 0, q, false
+		return h, q, false
 	}
-	return msg.Header.ID, msg.Questions[0], true
+	return msg.Header, msg.Questions[0], true
 }
 
 func answersScript(rcode dnsmessage.RCode, answers []dnsmessage.Resource) dnsScript {
-	return func(id uint16, q dnsmessage.Question) ([][]byte, []byte) {
-		pkt, err := packDNS(id, rcode, false, q, answers)
+	return func(h dnsmessage.Header, q dnsmessage.Question) ([][]byte, []byte) {
+		pkt, err := packDNS(h.ID, rcode, false, q, answers)
 		if err != nil {
 			return nil, nil
 		}
@@ -405,9 +449,26 @@ func answersScript(rcode dnsmessage.RCode, answers []dnsmessage.Resource) dnsScr
 }
 
 func mismatchScript(answers []dnsmessage.Resource) dnsScript {
-	return func(id uint16, q dnsmessage.Question) ([][]byte, []byte) {
-		bad, err1 := packDNS(id+1, dnsmessage.RCodeNameError, false, q, nil)
-		good, err2 := packDNS(id, dnsmessage.RCodeSuccess, false, q, answers)
+	return func(h dnsmessage.Header, q dnsmessage.Question) ([][]byte, []byte) {
+		bad, err1 := packDNS(h.ID+1, dnsmessage.RCodeNameError, false, q, nil)
+		good, err2 := packDNS(h.ID, dnsmessage.RCodeSuccess, false, q, answers)
+		if err1 != nil || err2 != nil {
+			return nil, nil
+		}
+		return [][]byte{bad, good}, nil
+	}
+}
+
+func wrongQuestionScript(answers []dnsmessage.Resource) dnsScript {
+	return func(h dnsmessage.Header, q dnsmessage.Question) ([][]byte, []byte) {
+		other, nerr := dnsmessage.NewName("other.example.")
+		if nerr != nil {
+			return nil, nil
+		}
+		wrong := q
+		wrong.Name = other
+		bad, err1 := packDNS(h.ID, dnsmessage.RCodeNameError, false, wrong, nil)
+		good, err2 := packDNS(h.ID, dnsmessage.RCodeSuccess, false, q, answers)
 		if err1 != nil || err2 != nil {
 			return nil, nil
 		}
@@ -416,9 +477,9 @@ func mismatchScript(answers []dnsmessage.Resource) dnsScript {
 }
 
 func tcScript(udpAnswers, tcpAnswers []dnsmessage.Resource) dnsScript {
-	return func(id uint16, q dnsmessage.Question) ([][]byte, []byte) {
-		udp, err1 := packDNS(id, dnsmessage.RCodeSuccess, true, q, udpAnswers)
-		tcp, err2 := packDNS(id, dnsmessage.RCodeSuccess, false, q, tcpAnswers)
+	return func(h dnsmessage.Header, q dnsmessage.Question) ([][]byte, []byte) {
+		udp, err1 := packDNS(h.ID, dnsmessage.RCodeSuccess, true, q, udpAnswers)
+		tcp, err2 := packDNS(h.ID, dnsmessage.RCodeSuccess, false, q, tcpAnswers)
 		if err1 != nil || err2 != nil {
 			return nil, nil
 		}
@@ -427,8 +488,8 @@ func tcScript(udpAnswers, tcpAnswers []dnsmessage.Resource) dnsScript {
 }
 
 func malformedScript() dnsScript {
-	return func(id uint16, q dnsmessage.Question) ([][]byte, []byte) {
-		pkt, err := packDNS(id, dnsmessage.RCodeSuccess, false, q, nil)
+	return func(h dnsmessage.Header, q dnsmessage.Question) ([][]byte, []byte) {
+		pkt, err := packDNS(h.ID, dnsmessage.RCodeSuccess, false, q, nil)
 		const headerLen = 12
 		if err != nil || len(pkt) < headerLen {
 			return nil, nil
@@ -439,7 +500,7 @@ func malformedScript() dnsScript {
 	}
 }
 
-func silentScript(uint16, dnsmessage.Question) ([][]byte, []byte) {
+func silentScript(dnsmessage.Header, dnsmessage.Question) ([][]byte, []byte) {
 	return nil, nil
 }
 

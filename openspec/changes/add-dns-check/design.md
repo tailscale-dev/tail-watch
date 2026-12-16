@@ -45,7 +45,13 @@ custom resolver ports, and reading tailscaled's DNS config.
 ### D1. Check syntax: `dns:<name>[|<type>[|<expect>]]`
 
 - `<name>` is required: a DNS name, trailing dot optional, validated with
-  `tailscale.com/util/dnsname.ToFQDN` (Tailscale-owned, already linked).
+  `tailscale.com/util/dnsname.ToFQDN` (Tailscale-owned, already linked) plus a
+  check that every label is 1 to 63 bytes and the name has no leading dot.
+  `ToFQDN` in v1.106.4 checks a label's length only at a following dot, so a
+  long final label passes it and then fails `dnsmessage` packing on every
+  probe; that is a small Tailscale gap to report.
+- `<expect>` must not carry an IPv6 zone (`fe80::1%eth0`): a DNS record has
+  none, so it could never match.
 - `<type>` is `A` or `AAAA`, case-insensitive, default `A`.
 - `<expect>` is optional: an IP address of the type's family (`A` takes IPv4,
   `AAAA` IPv6). A type is needed before an expected address, the same way
@@ -96,7 +102,7 @@ classification can tell them apart from transport errors:
 | RCODE not `NOERROR` | `DNS NXDOMAIN for nas.corp.example (A)`; also `SERVFAIL`, `REFUSED`, `FORMERR`, `NOTIMP`, or `RCODE <n>` |
 | `NOERROR`, no record of the type | `DNS no A record for nas.corp.example` |
 | Records present, none equals `<expect>` | `DNS A for nas.corp.example is 10.0.0.9, 10.0.0.10; want 10.0.0.5` |
-| Unparseable response | `DNS bad response from <addr>: <parse error>` |
+| Unparseable response | `DNS bad response from <addr> for nas.corp.example (A): <parse error>` |
 
 ### D4. Classification and suppression
 

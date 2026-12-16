@@ -25,6 +25,7 @@ const (
 	dnsPacketSize  = 1 << 16
 	dnsTypeParts   = 2
 	dnsExpectParts = 3
+	dnsLabelMax    = 63
 )
 
 // dnsCheck is a dns:<name>[|<type>[|<expect>]] check. The resolver is the
@@ -59,6 +60,12 @@ func parseDNSCheck(rest string) (check, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid DNS name %q: %w", name, err)
 	}
+	// ToFQDN measures a label only when a dot follows it, and it drops a
+	// leading dot. Reject both, or a long final label loads and every probe
+	// fails while packing the question.
+	if err = validateDNSName(name); err != nil {
+		return nil, fmt.Errorf("invalid DNS name %q: %w", name, err)
+	}
 	qtype := dnsmessage.TypeA
 	typeRaw := ""
 	if len(parts) >= dnsTypeParts {
@@ -81,6 +88,25 @@ func parseDNSCheck(rest string) (check, error) {
 	}, nil
 }
 
+func validateDNSName(name string) error {
+	if strings.HasPrefix(name, ".") {
+		return errors.New("leading dot")
+	}
+	body := strings.TrimSuffix(name, ".")
+	if body == "" {
+		return errors.New("empty label")
+	}
+	for label := range strings.SplitSeq(body, ".") {
+		switch {
+		case label == "":
+			return errors.New("empty label")
+		case len(label) > dnsLabelMax:
+			return fmt.Errorf("label longer than %d bytes", dnsLabelMax)
+		}
+	}
+	return nil
+}
+
 func parseDNSType(raw string) (dnsmessage.Type, error) {
 	switch strings.ToUpper(raw) {
 	case "A":
@@ -96,6 +122,9 @@ func parseDNSExpect(raw string, qtype dnsmessage.Type) (netip.Addr, error) {
 	ip, err := netip.ParseAddr(raw)
 	if err != nil {
 		return netip.Addr{}, fmt.Errorf("invalid DNS expected address %q", raw)
+	}
+	if ip.Zone() != "" {
+		return netip.Addr{}, fmt.Errorf("invalid DNS expected address %q: must not have a zone", raw)
 	}
 	ip = ip.Unmap()
 	switch {
@@ -235,7 +264,7 @@ func (c dnsCheck) roundTrip(
 	if werr := writeDNSMessage(conn, q.packed, network == "tcp"); werr != nil {
 		return dnsReply{}, werr
 	}
-	return readMatchingDNS(conn, network == "tcp", q.id, q.q, t.Addr)
+	return readMatchingDNS(conn, network == "tcp", q, t.Addr, c.displayName(), c.typeName())
 }
 
 func applyDNSDeadline(ctx context.Context, conn net.Conn) error {
@@ -275,7 +304,7 @@ func writeAll(conn net.Conn, b []byte) error {
 }
 
 func readMatchingDNS(
-	conn net.Conn, tcp bool, id uint16, want dnsmessage.Question, addr string,
+	conn net.Conn, tcp bool, q dnsQuery, addr, name, qtype string,
 ) (dnsReply, error) {
 	buf := make([]byte, dnsPacketSize)
 	for {
@@ -283,7 +312,7 @@ func readMatchingDNS(
 		if err != nil {
 			return dnsReply{}, err
 		}
-		parsed := matchDNSPacket(pkt, id, want, addr, tcp)
+		parsed := matchDNSPacket(pkt, q.id, q.q, addr, name, qtype, tcp)
 		if parsed.bad != nil {
 			return dnsReply{}, parsed.bad
 		}
@@ -331,7 +360,9 @@ type dnsParsed struct {
 	bad       error
 }
 
-func matchDNSPacket(buf []byte, id uint16, want dnsmessage.Question, addr string, tcp bool) dnsParsed {
+func matchDNSPacket(
+	buf []byte, id uint16, want dnsmessage.Question, addr, name, qtype string, tcp bool,
+) dnsParsed {
 	var p dnsmessage.Parser
 	hdr, err := p.Start(buf)
 	if err != nil || hdr.ID != id || !hdr.Response {
@@ -346,7 +377,7 @@ func matchDNSPacket(buf []byte, id uint16, want dnsmessage.Question, addr string
 	}
 	var msg dnsmessage.Message
 	if uerr := msg.Unpack(buf); uerr != nil {
-		return dnsParsed{msg: nil, truncated: false, bad: badDNS(addr, uerr)}
+		return dnsParsed{msg: nil, truncated: false, bad: badDNS(addr, name, qtype, uerr)}
 	}
 	return dnsParsed{msg: &msg, truncated: hdr.Truncated, bad: nil}
 }
@@ -450,8 +481,10 @@ func isDNSAnswer(err error) bool {
 	return ok
 }
 
-func badDNS(addr string, err error) error {
-	return &dnsAnswerError{msg: fmt.Sprintf("DNS bad response from %s: %s", addr, err.Error())}
+func badDNS(addr, name, qtype string, err error) error {
+	return &dnsAnswerError{msg: fmt.Sprintf(
+		"DNS bad response from %s for %s (%s): %s", addr, name, qtype, err.Error(),
+	)}
 }
 
 func closeDNSConn(ctx context.Context, conn net.Conn) {

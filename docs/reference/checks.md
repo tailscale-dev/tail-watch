@@ -177,11 +177,12 @@ Looks up a name at the target. The target's address is the resolver, on port 53.
 The check sends the query over UDP and repeats it over TCP when the answer is
 truncated.
 
-`dns:<name>` asks for an `A` record. `dns:<name>|<type>` sets the type to `A` or
-`AAAA` (either case). `dns:<name>|<type>|<expect>` also requires one answer to
-equal that address. An `A` expected address must be IPv4, and an `AAAA` one
-IPv6. Two checks are duplicates when they ask for the same name, type and
-address, ignoring case and a trailing dot.
+`dns:<name>` asks for an `A` record. The name may end in a dot but not start
+with one, and each label is 1 to 63 bytes. `dns:<name>|<type>` sets the type to
+`A` or `AAAA` (either case). `dns:<name>|<type>|<expect>` also requires one
+answer to equal that address. An `A` expected address must be IPv4, and an
+`AAAA` one IPv6 without a zone. Two checks are duplicates when they ask for the
+same name, type and address, ignoring case and a trailing dot.
 
 The address picks which resolver answers:
 
@@ -210,7 +211,7 @@ records is that address. A CNAME chain passes when a later record has the type.
 | Fail | `DNS NXDOMAIN for <name> (A)`, and the same shape for `SERVFAIL`, `REFUSED`, `FORMERR`, `NOTIMP`, or `RCODE <n>`. |
 | Fail | `DNS no A record for <name>` when the code is `NOERROR` and that type is absent. The type in the text is the one asked for. |
 | Fail | `DNS A for <name> is 10.0.0.9, 10.0.0.10; want 10.0.0.5` when records came back and none is the expected address. |
-| Fail | `DNS bad response from <addr>: ...` when the packet that matches the query cannot be parsed. |
+| Fail | `DNS bad response from <addr> for <name> (<type>): ...` when the packet that matches the query cannot be parsed. |
 | Fail | `timeout: ...` when no answer arrives, or an error containing `connection refused` when the port is closed. |
 
 A `dns:` check on the Tailscale resolver address is rejected for

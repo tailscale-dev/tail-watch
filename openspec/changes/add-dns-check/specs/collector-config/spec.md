@@ -36,16 +36,18 @@ valid window.
 
 ### Requirement: DNS check syntax
 
-A `dns:` check's `<name>` SHALL be a valid DNS name with an optional trailing dot. Its
-`<type>` SHALL be `A` or `AAAA` in any letter case. Its `<expect>` SHALL be an IP
-address, IPv4 for `A` and IPv6 for `AAAA`. Two `dns:` checks on one target SHALL be
+A `dns:` check's `<name>` SHALL be a valid DNS name with an optional trailing dot, no
+leading dot, and labels of 1 to 63 bytes. Its `<type>` SHALL be `A` or `AAAA` in any
+letter case. Its `<expect>` SHALL be an IP address without a zone, IPv4 for `A` and
+IPv6 for `AAAA`. Two `dns:` checks on one target SHALL be
 duplicates when their names match ignoring case and a trailing dot, their types match
 with a missing type counted as `A`, and their expected addresses are equal.
 
 #### Scenario: Invalid DNS checks
 
 - **WHEN** a target lists `dns:`, `dns:bad name`, `dns:nas.corp|MX`,
-  `dns:nas.corp|A|fd00::50`, `dns:nas.corp|AAAA|10.0.0.5` or `dns:nas.corp|A|nas`
+  `dns:nas.corp|A|fd00::50`, `dns:nas.corp|AAAA|10.0.0.5`, `dns:nas.corp|A|nas`,
+  `dns:.nas.corp`, `dns:nas.corp|AAAA|fe80::1%eth0`, or a name with a 64-byte label
 - **THEN** loading fails with an error naming the target and the check
 
 #### Scenario: Equivalent DNS checks are duplicates
