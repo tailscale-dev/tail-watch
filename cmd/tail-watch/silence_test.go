@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -502,24 +503,35 @@ func assertFarSilenceSkipped(t *testing.T, names map[string]bool, now time.Time,
 func assertUndecodableEntrySkipped(t *testing.T, names map[string]bool, now time.Time, valid silence) {
 	t.Helper()
 	dir := t.TempDir()
+	also := valid
+	also.Target = "nas"
 	good, err := json.Marshal(valid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const badTarget = "nas"
+	next, err := json.Marshal(also)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const badTarget = "db"
 	bad := `{"target":"` + badTarget +
-		`","reason":"disk replace","created_by":"ada",` +
-		`"created_at":"2026-04-02T10:00:00Z","ends_at":"tomorrow"}`
-	raw := []byte("[" + string(good) + "," + bad + "]")
+		`","reason":"disk replace","created_by":42,` +
+		`"created_at":"` + now.Format(time.RFC3339) +
+		`","ends_at":"` + now.Add(2*time.Hour).Format(time.RFC3339) + `"}`
+	raw := []byte("[" + string(good) + "," + bad + "," + string(next) + "]")
 	path := silenceAt(t, dir)
 	if writeErr := os.WriteFile(path, raw, 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
+	listed := maps.Clone(names)
+	listed[badTarget] = true
 	var logs bytes.Buffer
-	store := loadSilences(dir, names, testClock(now), slog.New(slog.NewJSONHandler(&logs, nil)))
-	got, ok := store.active(valid.Target, now)
-	if !ok || got.Reason != valid.Reason || !got.EndsAt.Equal(valid.EndsAt) {
-		t.Fatalf("valid entry %+v ok=%v", got, ok)
+	store := loadSilences(dir, listed, testClock(now), slog.New(slog.NewJSONHandler(&logs, nil)))
+	for _, entry := range []silence{valid, also} {
+		got, ok := store.active(entry.Target, now)
+		if !ok || got.Reason != entry.Reason || !got.EndsAt.Equal(entry.EndsAt) {
+			t.Fatalf("valid entry %s %+v ok=%v", entry.Target, got, ok)
+		}
 	}
 	if _, active := store.active(badTarget, now); active {
 		t.Fatal("undecodable entry was applied")
