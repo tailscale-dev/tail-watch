@@ -142,6 +142,14 @@ its original start time and reasons, and then end as any impairment does.
 - **THEN** no second `collector.impaired` is sent, and one `collector.recovered` is sent
   when the impairment ends
 
+#### Scenario: Restart under a new name
+
+- **WHEN** collector `monitor-nyc` announced an impairment and restarts as `monitor-nyc-2`
+  with the same `state_dir`
+- **THEN** the `collector.recovered` that ends it names `monitor-nyc`, so a PagerDuty
+  sink resolves the alert keyed `tail-watch-collector:monitor-nyc`; a record saved
+  without a name uses the current collector name
+
 ### Requirement: Health known before tailnet probes start
 
 When the health watch is on, the collector SHALL start `network: local` targets at once

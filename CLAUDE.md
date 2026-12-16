@@ -80,7 +80,10 @@
   `collector.impaired` and `collector.recovered` hears nothing while tailnet
   targets are held in `SUPPRESSED`. An announced impairment is recorded in
   `notification-state.json` and restored into the new watch already announced,
-  with the alerter flag set before targets are scheduled.
+  with the alerter flag set before targets are scheduled. The record's
+  `collector` name is what the restored `collector.recovered` uses; an empty
+  name falls back to the current collector. `markUnreachable` closes the
+  startup ready channel, so a connection error releases tailnet probes at once.
 - Escalation: while `DOWN`, a check at its threshold whose latest failure outranks the
   trip emits `DOWN -> DOWN` (`alerter.escalate`, the tripping check included). The
   notifier maps a down with an open incident to `mapEscalate`; `escalateLocked` closes the

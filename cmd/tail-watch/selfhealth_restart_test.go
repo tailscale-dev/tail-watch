@@ -2,15 +2,18 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"tailscale.com/ipn"
+	"tailscale.com/tsconst"
 	"tailscale.com/tstest"
 )
 
@@ -166,6 +169,149 @@ func waitEvents(t *testing.T, sink *fakeSink, n int) []Event {
 	}
 }
 
+func TestRestartUnderNewNameResolvesOriginalCollector(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
+	const wantErr = "tailscaled state Stopped"
+	dir := t.TempDir()
+	clock := newRestartClock(start)
+
+	first := newRestartRig(t, dir, clock)
+	first.start()
+	first.nextNote(healthNotify(ipn.Stopped))
+	first.advance(impairedEventDelay)
+	triggered := waitEvents(t, first.sink(), 1)
+	if triggered[0].Type != EventImpaired || triggered[0].Collector.Name != "monitor-nyc" ||
+		triggered[0].Error != wantErr {
+		t.Fatalf("trigger = %+v", triggered[0])
+	}
+	first.stop()
+
+	second := newRestartRig(t, dir, clock)
+	second.harness.n.cfg.Collector = CollectorInfo{Name: "monitor-nyc-2", TailscaleIP: "100.99.1.2"}
+	second.start()
+	second.nextNote(healthNotify(ipn.Running))
+	second.advance(collectorSettle)
+	waitEvents(t, second.sink(), 1)
+	time.Sleep(50 * time.Millisecond)
+	got := deliveredEvents(t, second.sink())
+	if len(got) != 1 || got[0].Type != EventCollectorRecovered {
+		t.Fatalf("got %d events %+v, want one collector.recovered and no collector.impaired", len(got), got)
+	}
+	if got[0].Collector.Name != "monitor-nyc" || got[0].Collector.TailscaleIP != "100.99.1.2" {
+		t.Fatalf("collector = %+v, want name monitor-nyc and current ip 100.99.1.2", got[0].Collector)
+	}
+	if got[0].Error != wantErr || got[0].Since == nil || !got[0].Since.Time().Equal(start) {
+		t.Fatalf("recovered since %v error %q, want %s %q", got[0].Since, got[0].Error, start, wantErr)
+	}
+	pd := newPagerDutySink(restartSink(), triggered[0].Collector, nil)
+	trigKey := pd.collectorTrigger(triggered[0]).DedupKey
+	resKey := collectorResolve(got[0]).DedupKey
+	if trigKey != resKey || trigKey != pdCollectorPrefix+"monitor-nyc" {
+		t.Fatalf("dedup trigger %q resolve %q, want %smonitor-nyc", trigKey, resKey, pdCollectorPrefix)
+	}
+}
+
+func TestRestartWithoutSavedNameUsesCurrentCollector(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
+	const wantErr = "tailscaled state Stopped"
+	dir := t.TempDir()
+	clock := newRestartClock(start)
+
+	first := newRestartRig(t, dir, clock)
+	first.start()
+	first.nextNote(healthNotify(ipn.Stopped))
+	first.advance(impairedEventDelay)
+	waitEvents(t, first.sink(), 1)
+	first.stop()
+	dropImpairmentCollector(t, dir)
+
+	second := newRestartRig(t, dir, clock)
+	second.harness.n.cfg.Collector = CollectorInfo{Name: "monitor-nyc-2", TailscaleIP: "100.99.1.2"}
+	second.start()
+	second.nextNote(healthNotify(ipn.Running))
+	second.advance(collectorSettle)
+	waitEvents(t, second.sink(), 1)
+	time.Sleep(50 * time.Millisecond)
+	got := deliveredEvents(t, second.sink())
+	if len(got) != 1 || got[0].Type != EventCollectorRecovered {
+		t.Fatalf("got %d events %+v, want one collector.recovered and no collector.impaired", len(got), got)
+	}
+	if got[0].Collector.Name != "monitor-nyc-2" || got[0].Collector.TailscaleIP != "100.99.1.2" {
+		t.Fatalf("collector = %+v, want current name monitor-nyc-2 and ip 100.99.1.2", got[0].Collector)
+	}
+	if got[0].Error != wantErr || got[0].Since == nil || !got[0].Since.Time().Equal(start) {
+		t.Fatalf("recovered since %v error %q, want %s %q", got[0].Since, got[0].Error, start, wantErr)
+	}
+}
+
+func TestRestartRestoresTailscaledWarning(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
+	const wantErr = "health warning network-status"
+	wantWarnings := []string{tsconst.HealthWarnableNetworkStatus}
+	dir := t.TempDir()
+	clock := newRestartClock(start)
+
+	first := newRestartRig(t, dir, clock)
+	first.start()
+	first.nextNote(healthNotify(ipn.Running, tsconst.HealthWarnableNetworkStatus))
+	first.advance(impairedEventDelay)
+	triggered := waitEvents(t, first.sink(), 1)
+	if triggered[0].Type != EventImpaired || triggered[0].Error != wantErr ||
+		!sameTailscaled(triggered[0].Tailscaled, "Running", wantWarnings) {
+		t.Fatalf("trigger = %+v", triggered[0])
+	}
+	first.stop()
+
+	second := newRestartRig(t, dir, clock)
+	second.start()
+	second.nextNote(healthNotify(ipn.Running))
+	second.advance(collectorSettle)
+	waitEvents(t, second.sink(), 1)
+	time.Sleep(50 * time.Millisecond)
+	got := deliveredEvents(t, second.sink())
+	if len(got) != 1 || got[0].Type != EventCollectorRecovered {
+		t.Fatalf("got %d events %+v, want one collector.recovered and no collector.impaired", len(got), got)
+	}
+	if got[0].Error != wantErr || got[0].Since == nil || !got[0].Since.Time().Equal(start) {
+		t.Fatalf("recovered since %v error %q, want %s %q", got[0].Since, got[0].Error, start, wantErr)
+	}
+	if !sameTailscaled(got[0].Tailscaled, "Running", wantWarnings) {
+		t.Fatalf("tailscaled = %+v, want Running %v", got[0].Tailscaled, wantWarnings)
+	}
+}
+
+func sameTailscaled(got *EventTailscaled, state string, warnings []string) bool {
+	return got != nil && got.State == state && slices.Equal(got.Warnings, warnings)
+}
+
+func dropImpairmentCollector(t *testing.T, dir string) {
+	t.Helper()
+	path := filepath.Join(dir, stateFileName)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st map[string]any
+	if err = json.Unmarshal(raw, &st); err != nil {
+		t.Fatal(err)
+	}
+	imp, ok := st["impairment"].(map[string]any)
+	if !ok {
+		t.Fatal("state has no impairment object")
+	}
+	delete(imp, "collector")
+	out, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRestartResolvesAnnouncedImpairment(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
@@ -293,7 +439,7 @@ func TestRestoredImpairmentHoldsTailnetTargets(t *testing.T) {
 		Notifier:   nil,
 		Registerer: prometheus.NewRegistry(),
 		Restored: &announcedImpairment{
-			Since: start, Error: "tailscaled state Stopped", State: "Stopped", Warnings: nil,
+			Since: start, Error: "tailscaled state Stopped", State: "Stopped", Warnings: nil, Collector: "",
 		},
 	})
 	if !h.effective || !h.announced || h.announceTimer != nil || h.settleTimer != nil {

@@ -39,3 +39,4 @@
 - [x] 7.2 `resetImpairedDownLocked` gives each affected DOWN target a new generation, with a test of an in-flight failure crossing recovery at `fail_threshold: 1`
 - [x] 7.3 Persist an announced impairment in `notification-state.json` and restore it at startup (D8), with a process-restart test whose trigger was acknowledged
 - [x] 7.4 Schedule tailnet targets only after the health watch's first message or connection error, at most 5 seconds (D9), with tests for the broken-network start and an undelayed local target
+- [x] 7.5 Save the collector name with the impairment record and use it for the restored `collector.recovered` (falling back to the current name for a record without one); test a rename across a restart, the connection-error startup path, and the restored tailscaled state and warnings

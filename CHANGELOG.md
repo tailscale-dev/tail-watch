@@ -11,10 +11,12 @@
   suppressed and one `collector.impaired` alert replaces a page per target.
   `collector.recovered` is sent when an announced impairment ends. A restart
   restores that record and sends one `collector.recovered` with the original
-  `since` and `error` once tailscaled is healthy, or continues the impairment
-  without a second `collector.impaired`. At startup, tailnet targets wait for
-  the first health message or connection error, at most 5 seconds. Targets on
-  `network: local` are unaffected. See
+  `since`, `error`, and collector name once tailscaled is healthy, so a rename
+  still resolves the alert. A record saved without a name uses the current
+  collector name. A tailscaled that is still impaired does not send a second
+  `collector.impaired`. At startup, tailnet targets wait for the first health
+  message or connection error, at most 5 seconds. Targets on `network: local`
+  are unaffected. See
   [Alert state](docs/explanation/alert-state.md).
 - A `pagerduty` sink opens a PagerDuty alert through the Events API v2 on
   `target.down` and resolves it on `target.recovered`, with `dedup_key`

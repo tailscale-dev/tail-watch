@@ -395,15 +395,24 @@ func (n *notifier) collectorImpaired(since time.Time, errText, state string, war
 	}, func() {
 		n.b.impairment = &announcedImpairment{
 			Since: since, Error: errText, State: state, Warnings: slices.Clone(warnings),
+			Collector: n.cfg.Collector.Name,
 		}
 	})
 }
 
 // collectorRecovered enqueues the collector.recovered that ends an announced
-// impairment and clears the record in the same commit.
+// impairment and clears the record in the same commit. A stored name is the
+// one collector.impaired was sent under, so a restart under a new name still
+// resolves that alert; the rest of the collector identity stays current. An
+// empty name is a record from before the field existed and uses the current
+// name. An impairment this run announced stored the current name.
 func (n *notifier) collectorRecovered(since time.Time, errText, state string, warnings, deps []string) {
 	n.enqueueCollector(func(id string, at time.Time) Event {
-		return newCollectorRecoveredEvent(id, n.cfg.Collector, at, since, errText, state, warnings, deps)
+		col := n.cfg.Collector
+		if n.b.impairment != nil && n.b.impairment.Collector != "" {
+			col.Name = n.b.impairment.Collector
+		}
+		return newCollectorRecoveredEvent(id, col, at, since, errText, state, warnings, deps)
 	}, func() { n.b.impairment = nil })
 }
 

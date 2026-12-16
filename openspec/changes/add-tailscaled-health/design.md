@@ -201,7 +201,7 @@ neither starts the watch; the flag stays false and the metrics are not registere
 ### D8. Restarts
 
 An announced impairment is persisted; an unannounced one is not. The notifier records the
-impairment (start time, error, tailscaled state and warnings) in
+impairment (start time, error, tailscaled state and warnings, and the collector name) in
 `notification-state.json` when it queues `collector.impaired`, in the same atomic commit,
 and clears it when it queues `collector.recovered`. The file keeps version 1: the field
 is additive and an older binary ignores it.
@@ -209,8 +209,9 @@ is additive and an older binary ignores it.
 At startup a recorded impairment is restored into the health watch as impaired and
 already announced, before any target is scheduled, so the alerter holds tailnet targets
 from the start. If the first snapshot is clear, the usual 30-second settle ends it and
-sends `collector.recovered` with the original `since` and reasons, which resolves a
-PagerDuty alert that would otherwise stay open after a host reboot. If it is still
+sends `collector.recovered` with the original `since`, reasons and collector name, which
+resolves a PagerDuty alert that would otherwise stay open after a host reboot, even if
+the collector was renamed in between (the dedup key is built from the name). If it is still
 impaired, the impairment continues without a second `collector.impaired`.
 
 Without `collector.state_dir` there is no state file, so nothing is restored. Startup

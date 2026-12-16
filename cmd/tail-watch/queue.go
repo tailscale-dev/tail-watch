@@ -106,12 +106,15 @@ type notifyState struct {
 }
 
 // announcedImpairment is a collector impairment whose collector.impaired was
-// queued and whose collector.recovered has not been.
+// queued and whose collector.recovered has not been. Collector is the name
+// that event was sent under. Empty is a record written before the field
+// existed; recovery then uses the current collector name.
 type announcedImpairment struct {
-	Since    time.Time `json:"since"`
-	Error    string    `json:"error"`
-	State    string    `json:"state"`
-	Warnings []string  `json:"warnings,omitempty"`
+	Since     time.Time `json:"since"`
+	Error     string    `json:"error"`
+	State     string    `json:"state"`
+	Warnings  []string  `json:"warnings,omitempty"`
+	Collector string    `json:"collector,omitempty"`
 }
 
 func (a *announcedImpairment) clone() *announcedImpairment {

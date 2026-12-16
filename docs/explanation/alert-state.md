@@ -217,8 +217,9 @@ With `collector.state_dir`, queueing `collector.impaired` records the
 impairment in `notification-state.json`, and queueing `collector.recovered`
 clears that record. A restart restores it as already announced. A healthy
 tailscaled then ends it with one `collector.recovered` that keeps the original
-`since` and `error`. A tailscaled that is still impaired does not send a
-second `collector.impaired`.
+`since`, `error`, and collector name. A record saved without a name uses the
+current name. A tailscaled that is still impaired does not send a second
+`collector.impaired`.
 
 The fields are in the [event payload reference](../reference/payload.md).
 The gauges are in the [metrics reference](../reference/metrics.md).

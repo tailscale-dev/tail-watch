@@ -1036,6 +1036,57 @@ func TestHealthKnownBeforeTailnetProbe(t *testing.T) {
 	})
 }
 
+// TestHealthConnectErrorReleasesTailnetProbes is a startup whose health
+// subscription fails immediately. The connection error marks the collector
+// unreachable, so tailnet probes start under suppression without waiting out
+// selfHealthStartWait.
+func TestHealthConnectErrorReleasesTailnetProbes(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ran := make(chan struct{})
+		sink := &transitionSink{mu: sync.Mutex{}, got: nil}
+		chk := &startupFailCheck{
+			label: "tcp:9", failed: ran, once: sync.Once{}, app: nil, sink: sink,
+		}
+		target := alertTarget("nas", "icmp")
+		target.Addr = "100.64.0.8"
+		target.FailThreshold = 1
+		target.Interval = time.Hour
+		target.Checks = []check{chk}
+		var cfg Config
+		cfg.Targets = []Target{*target}
+		ctx, cancel := context.WithCancel(context.Background())
+		a := healthWatchApp(t, &cfg, prometheus.NewRegistry(), false, errorHealthBus)
+		chk.app = a
+		p := prober.New().WithSpread(false).WithMetricNamespace("tailwatch")
+		done := make(chan *runtimeRegistry, 1)
+		go func() { done <- a.startCollectors(ctx, p) }()
+		t.Cleanup(func() {
+			cancel()
+			stopRuntime(<-done)
+		})
+
+		synctest.Wait()
+		select {
+		case <-ran:
+		default:
+			t.Fatal("tailnet check did not run after the health watch failed to connect")
+		}
+		var downs []Transition
+		for _, tr := range sink.snapshot() {
+			if tr.Target.Name == "nas" && tr.To == StateDown {
+				downs = append(downs, tr)
+			}
+		}
+		if len(downs) != 0 {
+			t.Fatalf("nas emitted DOWN: %+v", downs)
+		}
+		if got := gotState(a.alerts, "nas"); got != StateSuppressed {
+			t.Fatalf("nas %s, want SUPPRESSED", got)
+		}
+	})
+}
+
 func TestLocalProbeDoesNotWaitForHealth(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1237,6 +1288,16 @@ func healthAfter(release <-chan struct{}) func(context.Context, ipn.NotifyWatchO
 		}()
 		return &ctlWatch{ch: ch}, nil
 	}
+}
+
+// errorHealthBus fails the health subscription immediately. Other
+// subscriptions see a running bus.
+func errorHealthBus(ctx context.Context, mask ipn.NotifyWatchOpt) (ipnWatch, error) {
+	stateBit, healthBit := healthWatchBits(mask)
+	if !stateBit || !healthBit {
+		return runningBus(ctx, mask)
+	}
+	return nil, errors.New("health bus connect")
 }
 
 // silentHealthBus never delivers a health snapshot. The watch stays open
