@@ -23,11 +23,12 @@
 		// The peer the test discovers is a member device. The grant also puts
 		// it in the collector's netmap, which is all tsping (disco) needs.
 		// TestLiveNotifications also probes its fixture nodes with icmp, tcp:9000
-		// (the tcp check) and tcp:8080 (the http check).
+		// (the tcp check) and tcp:8080 (the http check). scripts/live-stack.sh adds
+		// tcp:8443, the fx-tls endpoint for tls: checks.
 		{
 			"src": ["tag:monitor"],
 			"dst": ["autogroup:member"],
-			"ip":  ["icmp:*", "tcp:22", "tcp:8080", "tcp:9000"],
+			"ip":  ["icmp:*", "tcp:22", "tcp:8080", "tcp:8443", "tcp:9000"],
 		},
 		// TestLiveSetec: the collector reaches the setec server, and may get, put
 		// and activate under live/ only. The test seeds and rotates its own

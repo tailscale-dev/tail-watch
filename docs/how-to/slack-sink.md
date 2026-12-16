@@ -42,7 +42,8 @@ outside the config. Never put it in the YAML.
 ## Add the sink
 
 1. Add a sink to the config. `url_env` names the environment variable that
-   holds the URL; use `url_file` for a file instead:
+   holds the URL; use `url_file` for a file or `url_setec` for a
+   [setec](setec-secrets.md) secret instead:
 
    ```yaml
    sinks:
@@ -69,7 +70,8 @@ outside the config. Never put it in the YAML.
    - `queue: disk` needs `collector.state_dir`. With the default
      `queue: memory`, an event still waiting in the group window is lost when
      tail-watch restarts. Use `disk` if an alert must survive a restart.
-   - A Slack sink rejects `batch`, `max_batch`, `secret_*` and `headers_env`.
+   - A Slack sink rejects `batch`, `max_batch`, `secret_*`, `headers_env` and
+     `headers_setec`.
 2. Validate the file. `check-config` prints each sink's name, type, filters
    and queue mode, never a secret. It does not read the secret variables:
 

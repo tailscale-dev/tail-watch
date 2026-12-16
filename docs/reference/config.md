@@ -19,7 +19,8 @@ for the `checks` syntax.
 - The loader reports every problem it finds in one pass, each prefixed with the
   key path, such as `targets[2].checks[1]`.
 - Secret values are never written in the file. Keys ending in `_env` name an
-  environment variable, and keys ending in `_file` name a file.
+  environment variable, keys ending in `_file` name a file, and keys ending in
+  `_setec` name a secret on the server in `collector.setec`.
 
 ## Top-level keys
 
@@ -34,8 +35,12 @@ for the `checks` syntax.
 
 ## Complete example
 
-Every key, set to its default where it has one. This file passes
-`tail-watch check-config`.
+The common keys, set to their defaults where they have one. This file passes
+`tail-watch check-config`. Keys for one feature are in that feature's section:
+[`authorization`](#authorization), [`setec`](#setec),
+[local-only mode](#local-only-mode), [`routes[]`](#routes),
+[Teams](#teams-only-keys) and [PagerDuty](#pagerduty-only-keys) sinks, and the
+`_file` and `_setec` forms of each secret key.
 
 ```yaml
 collector:
@@ -75,6 +80,7 @@ targets:
       - icmp
       - tcp:445
       - "http:https://10.20.0.50:5001/|DSM"
+      - "tls:5001|14d|warn"
 
   - name: lab-printer
     addr: 192.168.1.50
@@ -126,6 +132,7 @@ heartbeat:
 | `state_dir` | string | no | unset | Directory for durable state. Created with mode `0700` when missing. |
 | `ui` | bool | no | `false` | Serve the monitor UI and API. `--ui` overrides it, and `--ui=false` turns it off. |
 | `authorization` | mapping | no | unset | Optional role check for the monitor API. See below. |
+| `setec` | mapping | no | unset | Server for `*_setec` secret keys. See below. |
 | `local_only` | bool | no | `false` | Run without tailscaled. See below. |
 
 `state_dir` holds:

@@ -106,7 +106,7 @@ Steps:
 3. Click **Check** to run each check once without saving. The result lists
    every check as `ok` with its latency or `failed` with its error.
 
-   ![The add monitor form after Check: icmp is ok with its latency, and tcp:445 failed with connection refused.](../images/monitor-ui-check-result.png)
+   ![The add monitor form after Check: icmp is ok with its latency, tcp:445 failed with connection refused, and tls:8443|14d|warn failed because the certificate expires inside its window.](../images/monitor-ui-check-result.png)
 
    Then click **Save**. Errors appear next to the field they belong to, and a
    rejected check is marked on its own row. Saving with no checks is refused
@@ -121,7 +121,7 @@ Steps:
    now is still worth monitoring. **No, let me edit** (or Escape) returns to the
    form with every value kept and the failing rows marked.
 
-   ![The Some checks failed dialog listing tcp:445 with connection refused, with No, let me edit and Save anyway.](../images/monitor-ui-probe-confirm.png)
+   ![The Some checks failed dialog listing tcp:445 with connection refused and the TLS check with its certificate expiry, with No, let me edit and Save anyway.](../images/monitor-ui-probe-confirm.png)
 
 4. The list shows every monitor. YAML monitors are read-only; only monitors
    created in the UI have **Edit** and **Delete**. Monitors behind a down
@@ -165,7 +165,7 @@ would drop the down, the form warns that this monitor's outage would notify
 no one. The warning does not block **Save**. A preview that fails to load
 does not block the form either.
 
-![Route db-team: pagerduty filtered by site, ops-slack sent.](../images/monitor-ui-routing.png)
+![Route db-team: ops-pagerduty filtered by site, ops-slack sent, and the other sinks not in the route.](../images/monitor-ui-routing.png)
 
 The **Routing** column of the list shows the route name and that route's
 current severity. A monitor that is not on a route shows its severity and

@@ -40,12 +40,24 @@
 - `tailscale.com` is 1.106.4, and the examples and Compose files run the
   `tailscale/tailscale:v1.106.4` image to match.
 - The container image is built on Alpine 3.25.
+- The container image creates `/var/lib/tail-watch` with mode `0700`, so the collector
+  no longer warns that `state_dir is readable by group or others`, and a new Compose
+  volume mounted there takes the same mode.
+- `examples/compose.yaml` mounts a `tail-watch-state` volume at `/var/lib/tail-watch`, so
+  open incidents, disk queues, and UI monitors and routes survive a restart.
 
 ### Fixed
 
 - A `webhook` sink with `status_url` was rejected with "status_url is only valid for a
   slack sink", but Teams and PagerDuty sinks accept it too. The error now reads
   "status_url is not valid for a webhook sink".
+- The monitor form's certificate checkbox reads "Skip certificate verification for HTTP
+  and TLS checks". `insecure_tls` has covered `tls:` checks since they were added, but
+  the label named only HTTP.
+- `examples/compose.yaml` passes `OPS_WEBHOOK_URL`, `OPS_WEBHOOK_SECRET`,
+  `SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL`, `PD_ROUTING_KEY` and `HEARTBEAT_URL` through
+  to tail-watch. Before, no variable reached the container, so the stack could not start
+  with the sinks in `examples/tail-watch.yaml`.
 - `notify-test --sink <name>` reads the sink's `*_setec` secrets. It used to fail with
   `setec is not configured` even when the store had fetched them.
 - Slack and Teams no longer cut a long error message in the middle of a multi-byte
