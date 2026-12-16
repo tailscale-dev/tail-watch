@@ -73,9 +73,14 @@
   tailscaled (`NotifyInitialState|NotifyInitialHealthState` only). It does not
   disconnect when the state is not `Running`. Effective impairment calls
   `alerter.SetCollectorImpaired`; the notifier hears it only after a minute.
-  The watch is not started with `collector.local_only` or `--once`. A sink
-  whose `events` list omits `collector.impaired` and `collector.recovered`
-  hears nothing while tailnet targets are held in `SUPPRESSED`.
+  The watch is not started with `collector.local_only` or `--once`. When it
+  starts, `network: local` targets are scheduled immediately and tailnet
+  targets wait for the first message or connection error, at most 5 seconds
+  (`selfHealthStartWait` on `a.clock`). A sink whose `events` list omits
+  `collector.impaired` and `collector.recovered` hears nothing while tailnet
+  targets are held in `SUPPRESSED`. An announced impairment is recorded in
+  `notification-state.json` and restored into the new watch already announced,
+  with the alerter flag set before targets are scheduled.
 - Escalation: while `DOWN`, a check at its threshold whose latest failure outranks the
   trip emits `DOWN -> DOWN` (`alerter.escalate`, the tripping check included). The
   notifier maps a down with an open incident to `mapEscalate`; `escalateLocked` closes the
@@ -104,6 +109,8 @@
   `recheck.go` runs at most
   eight immediate rechecks. `Result.Generation` is the per-target release
   counter; `execute` stamps the value from when the check acquired its lock.
+  `resetImpairedDownLocked` assigns `a.newGeneration()`, as `beginRelease` does,
+  so a check that started during the impairment is stale after recovery.
 - Notifications: `event.go` (payload, ids, transition mapping, routing),
   `incidents.go` (incident and per-sink delivery state, `restoreOpen`), `queue.go`
   (bounded queues, atomic `notification-state.json`, startup replay), `notify.go` (the

@@ -159,9 +159,13 @@ it.
 - **PagerDuty.** A PagerDuty user would otherwise lose every page while the collector is
   blind and get nothing in its place. The PagerDuty sink accepts the two events and
   includes them in its default `events`. `collector.impaired` triggers and
-  `collector.recovered` resolves, with `dedup_key` `tail-watch-collector/<collector name>`,
+  `collector.recovered` resolves, with `dedup_key` `tail-watch-collector:<collector name>`,
   `payload.source` the collector name and `payload.component` `tailscaled`, and a
-  `status_url` link without a target fragment.
+  `status_url` link without a target fragment. The `:` keeps the key apart from every
+  target key: target names match `^[A-Za-z0-9._-]+$`, and a target key is
+  `<target>/<check>`, `<target>/<hash>` or a 64-digit hex hash, so none has a `:` before
+  its first `/`. A name that would push the key past 255 characters is replaced by the
+  first 16 hex digits of its SHA-256.
 - **Logs.** `collector impaired` (warn) with `reasons` when an impairment starts;
   `collector recovered` (info) with `duration` and `released` when it ends; a debug
   `tailscaled health changed` on each raw change.
@@ -196,10 +200,35 @@ neither starts the watch; the flag stays false and the metrics are not registere
 
 ### D8. Restarts
 
-Impairment state is not persisted. Startup preflight still refuses a tailscaled that is
-not `Running`, so a restarted collector begins healthy or impaired by a warning, and
-announces again after its minute (PagerDuty dedups on the same key). Queued events on a
-disk queue survive a restart as any event does.
+An announced impairment is persisted; an unannounced one is not. The notifier records the
+impairment (start time, error, tailscaled state and warnings) in
+`notification-state.json` when it queues `collector.impaired`, in the same atomic commit,
+and clears it when it queues `collector.recovered`. The file keeps version 1: the field
+is additive and an older binary ignores it.
+
+At startup a recorded impairment is restored into the health watch as impaired and
+already announced, before any target is scheduled, so the alerter holds tailnet targets
+from the start. If the first snapshot is clear, the usual 30-second settle ends it and
+sends `collector.recovered` with the original `since` and reasons, which resolves a
+PagerDuty alert that would otherwise stay open after a host reboot. If it is still
+impaired, the impairment continues without a second `collector.impaired`.
+
+Without `collector.state_dir` there is no state file, so nothing is restored. Startup
+preflight still refuses a tailscaled that is not `Running`. A record left by a run that
+was later switched to `collector.local_only` is kept and never resolved, because that
+mode has no health watch.
+
+### D9. Health known before tailnet probes start
+
+A collector that boots with its network already broken is the case this change exists
+for. With the watch started asynchronously and assumed healthy, a tailnet target with
+`fail_threshold: 1` could page before the first health message arrived, and the later
+impairment leaves a `DOWN` target `DOWN`. `startCollectors` therefore schedules
+`network: local` targets first, then waits for the watch's first message or connection
+error, at most 5 seconds (`selfHealthStartWait`), before it schedules tailnet targets.
+The first message is applied, and any impairment set on the alerter, before the wait
+ends, so tailnet targets are added already under the impairment. `--once` and
+`collector.local_only` start no watch and do not wait.
 
 ## Boundaries
 
@@ -245,9 +274,8 @@ disk queue survive a restart as any event does.
   constants until someone needs to tune them.
 - `no-derp-connection` is report-only. If dogfooding shows page storms when a home DERP
   region fails, it can move to the impairing set.
-- An impairment announced by a previous run that clears while tail-watch is stopped is
-  never resolved by a `collector.recovered`; the PagerDuty alert stays open until the
-  next impairment resolves it or someone resolves it by hand.
+- Without `collector.state_dir`, an impairment announced by a previous run that clears
+  while tail-watch is stopped is never resolved by a `collector.recovered` (D8).
 - A sink with an explicit `events` list that omits `collector.impaired` and
   `collector.recovered` (including a PagerDuty sink set to the old full list,
   `[target.down, target.recovered]`) hears nothing while the collector is impaired.

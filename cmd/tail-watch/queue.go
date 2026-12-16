@@ -92,14 +92,35 @@ const (
 )
 
 // notifyState is the versioned on-disk snapshot: incident records, per-sink
-// delivery state, sequence allocation and the pending events of disk sinks. It
-// never holds URLs, secrets or headers.
+// delivery state, sequence allocation, the pending events of disk sinks, and
+// an announced impairment that has not recovered. It never holds URLs, secrets
+// or headers. Version stays 1: Impairment is additive and an older binary
+// ignores it.
 type notifyState struct {
-	Version   int                  `json:"version"`
-	NextSeq   uint64               `json:"next_seq"`
-	Incidents []*incident          `json:"incidents"`
-	Queues    map[string][]*queued `json:"queues,omitempty"`
-	Units     []*unit              `json:"units,omitempty"`
+	Version    int                  `json:"version"`
+	NextSeq    uint64               `json:"next_seq"`
+	Incidents  []*incident          `json:"incidents"`
+	Queues     map[string][]*queued `json:"queues,omitempty"`
+	Units      []*unit              `json:"units,omitempty"`
+	Impairment *announcedImpairment `json:"impairment,omitempty"`
+}
+
+// announcedImpairment is a collector impairment whose collector.impaired was
+// queued and whose collector.recovered has not been.
+type announcedImpairment struct {
+	Since    time.Time `json:"since"`
+	Error    string    `json:"error"`
+	State    string    `json:"state"`
+	Warnings []string  `json:"warnings,omitempty"`
+}
+
+func (a *announcedImpairment) clone() *announcedImpairment {
+	if a == nil {
+		return nil
+	}
+	out := *a
+	out.Warnings = slices.Clone(a.Warnings)
+	return &out
 }
 
 // stateStore writes and reads the snapshot under one directory.
@@ -210,7 +231,7 @@ func (s *stateStore) commit(st *notifyState) error {
 func (b *book) snapshot() *notifyState {
 	st := &notifyState{
 		Version: stateVersion, NextSeq: b.nextSeq, Incidents: nil,
-		Queues: map[string][]*queued{}, Units: nil,
+		Queues: map[string][]*queued{}, Units: nil, Impairment: b.impairment.clone(),
 	}
 	for _, id := range slices.Sorted(mapsKeys(b.incidents)) {
 		st.Incidents = append(st.Incidents, b.incidents[id])
@@ -234,6 +255,7 @@ func (b *book) snapshot() *notifyState {
 // delivery state in the same pass. now decides expiry.
 func (b *book) restore(st *notifyState, now time.Time) {
 	b.nextSeq = max(st.NextSeq, 1)
+	b.impairment = st.Impairment.clone()
 	b.restoreIncidents(st.Incidents)
 	b.restoreQueues(st.Queues)
 	for _, u := range st.Units {

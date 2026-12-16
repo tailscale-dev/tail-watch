@@ -116,25 +116,27 @@ func (u *unit) key() string { return unitKey(u.Sink, u.ID) }
 // book is the notifier's authoritative in-memory state. It is guarded by the
 // notifier mutex; a snapshot of it is what queue.go persists.
 type book struct {
-	log       *slog.Logger
-	m         *notifyMetrics
-	sinks     map[string]SinkConfig
-	incidents map[string]*incident
-	open      map[string]string
-	queues    map[string]*memQueue
-	units     map[string]*unit
-	nextSeq   uint64
+	log        *slog.Logger
+	m          *notifyMetrics
+	sinks      map[string]SinkConfig
+	incidents  map[string]*incident
+	open       map[string]string
+	queues     map[string]*memQueue
+	units      map[string]*unit
+	nextSeq    uint64
+	impairment *announcedImpairment
 }
 
 func newBook(log *slog.Logger, m *notifyMetrics, sinks []SinkConfig) *book {
 	b := &book{
 		log: log, m: m,
-		sinks:     map[string]SinkConfig{},
-		incidents: map[string]*incident{},
-		open:      map[string]string{},
-		queues:    map[string]*memQueue{},
-		units:     map[string]*unit{},
-		nextSeq:   1,
+		sinks:      map[string]SinkConfig{},
+		incidents:  map[string]*incident{},
+		open:       map[string]string{},
+		queues:     map[string]*memQueue{},
+		units:      map[string]*unit{},
+		nextSeq:    1,
+		impairment: nil,
 	}
 	for _, s := range sinks {
 		b.sinks[s.Name] = s

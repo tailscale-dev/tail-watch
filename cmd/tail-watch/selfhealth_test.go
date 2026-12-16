@@ -411,6 +411,7 @@ func TestSelfHealthSerializesRecoveryAndReimpair(t *testing.T) {
 		Alerter:    al,
 		Notifier:   nil,
 		Registerer: prometheus.NewRegistry(),
+		Restored:   nil,
 	})
 	// Cleanup is last-in first-out, so the gate opens before stopTimers waits.
 	releaseGate := sync.OnceFunc(func() { close(al.release) })
@@ -574,6 +575,7 @@ func TestSelfHealthReconnect(t *testing.T) {
 		Alerter:    al,
 		Notifier:   nil,
 		Registerer: reg,
+		Restored:   nil,
 	})
 	al.flag = func() bool {
 		h.mu.Lock()
@@ -658,6 +660,7 @@ func newHealthFixture(t *testing.T, start time.Time) *healthFixture {
 		Alerter:    al,
 		Notifier:   nt,
 		Registerer: reg,
+		Restored:   nil,
 	})
 	al.flag = func() bool {
 		h.mu.Lock()

@@ -60,7 +60,7 @@ default to those four.
 ### Requirement: Collector impairment alert
 
 A `collector.impaired` SHALL be sent as a `trigger` and its `collector.recovered` as a
-`resolve`, both with `dedup_key` `tail-watch-collector/<collector name>`. The trigger's
+`resolve`, both with `dedup_key` `tail-watch-collector:<collector name>`. The trigger's
 `payload.source` SHALL be the collector name and `payload.component` `tailscaled`;
 its summary, details and link are set as the scenarios show.
 
@@ -69,7 +69,7 @@ its summary, details and link are set as the scenarios show.
 - **WHEN** collector `monitor-nyc` emits `collector.impaired` with error
   `tailscaled state NeedsLogin`
 - **THEN** the body has `event_action` `trigger`, `dedup_key`
-  `tail-watch-collector/monitor-nyc`, `payload.severity` `critical` and a
+  `tail-watch-collector:monitor-nyc`, `payload.severity` `critical` and a
   `payload.summary` that includes `monitor-nyc` and `tailscaled state NeedsLogin`
 
 #### Scenario: Collector details
@@ -88,4 +88,18 @@ its summary, details and link are set as the scenarios show.
 
 - **WHEN** that impairment's `collector.recovered` is delivered
 - **THEN** the body has `event_action` `resolve` and `dedup_key`
-  `tail-watch-collector/monitor-nyc`
+  `tail-watch-collector:monitor-nyc`
+
+#### Scenario: Collector key never matches a target key
+
+- **WHEN** collector `icmp` emits `collector.impaired` while target
+  `tail-watch-collector` is down on its `icmp` check
+- **THEN** the two triggers carry different `dedup_key` values, because a target key
+  never has a `:` before its first `/`
+
+#### Scenario: Long collector name
+
+- **WHEN** the collector name makes `tail-watch-collector:<name>` longer than 255
+  characters
+- **THEN** the `dedup_key` is `tail-watch-collector:` followed by the first 16 hex
+  digits of the SHA-256 of the name

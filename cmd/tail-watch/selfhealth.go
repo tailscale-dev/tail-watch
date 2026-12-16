@@ -30,6 +30,10 @@ const (
 	// announced. It is measured from the start of the impairment.
 	impairedEventDelay = time.Minute
 
+	// selfHealthStartWait is how long startup waits for the first health
+	// message or connection error before it schedules tailnet probes.
+	selfHealthStartWait = 5 * time.Second
+
 	tailscaledUnreachable = "Unreachable"
 
 	logCollectorImpaired  = "collector impaired"
@@ -87,6 +91,11 @@ type selfHealth struct {
 	settleTimer   tstime.TimerController
 	announceTimer tstime.TimerController
 	callbacks     sync.WaitGroup
+
+	// ready is closed after the first message has been applied or the first
+	// connection error has been marked unreachable.
+	ready     chan struct{}
+	readyOnce sync.Once
 }
 
 // impairmentReport is the most recent non-empty set of raw impairing
@@ -104,6 +113,10 @@ type selfHealthConfig struct {
 	Alerter    healthAlerter
 	Notifier   healthNotifier
 	Registerer prometheus.Registerer
+	// Restored is an announced impairment loaded from notification state.
+	// Nil starts healthy. When set, the watch begins already announced and
+	// does not arm the announce timer.
+	Restored *announcedImpairment
 }
 
 type healthView struct {
@@ -141,10 +154,25 @@ func newSelfHealth(cfg selfHealthConfig) *selfHealth {
 		settleTimer:   nil,
 		announceTimer: nil,
 		callbacks:     sync.WaitGroup{},
+		ready:         make(chan struct{}),
+		readyOnce:     sync.Once{},
+	}
+	if cfg.Restored != nil {
+		h.effective = true
+		h.announced = true
+		h.since = cfg.Restored.Since
+		warnings := slices.Clone(cfg.Restored.Warnings)
+		if warnings == nil {
+			warnings = []string{}
+		}
+		h.report = impairmentReport{errText: cfg.Restored.Error, state: cfg.Restored.State, warnings: warnings}
 	}
 	h.mu.Lock()
 	h.installMetrics(cfg.Registerer)
 	h.mu.Unlock()
+	if cfg.Restored != nil && h.alerter != nil {
+		h.alerter.SetCollectorImpaired(true)
+	}
 	return h
 }
 
@@ -329,6 +357,7 @@ func (h *selfHealth) reportFrozenLocked() bool {
 }
 
 func (h *selfHealth) finish(changed, started bool, view healthView, reasons string) {
+	defer h.markReady()
 	if changed && h.log != nil {
 		h.log.Debug(logHealthChanged, "state", view.state, "warnings", view.warnings)
 	}
@@ -341,6 +370,13 @@ func (h *selfHealth) finish(changed, started bool, view healthView, reasons stri
 	if h.alerter != nil {
 		h.alerter.SetCollectorImpaired(true)
 	}
+}
+
+func (h *selfHealth) markReady() {
+	if h == nil || h.ready == nil {
+		return
+	}
+	h.readyOnce.Do(func() { close(h.ready) })
 }
 
 // healthAction is notifier and alerter work decided under the lock and run

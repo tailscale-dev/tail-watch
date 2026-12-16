@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -28,6 +29,8 @@ import (
 	"tailscale.com/health"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/prober"
+	"tailscale.com/tsconst"
 	"tailscale.com/tstest"
 	"tailscale.com/tstime"
 	"tailscale.com/types/views"
@@ -979,6 +982,292 @@ func TestEnabledCollectorHealthWatch(t *testing.T) {
 	if state != StateSuppressed {
 		t.Errorf("nas %s, want SUPPRESSED", state)
 	}
+}
+
+// TestHealthKnownBeforeTailnetProbe is the boot where tailscaled is already
+// Running and reporting network-status. The first health message is held
+// until the tailnet check has failed, so a fail_threshold of 1 cannot win
+// the race by accident.
+func TestHealthKnownBeforeTailnetProbe(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		failed := make(chan struct{})
+		release := make(chan struct{})
+		sink := &transitionSink{mu: sync.Mutex{}, got: nil}
+		chk := &startupFailCheck{
+			label: "tcp:9", failed: failed, once: sync.Once{}, app: nil, sink: sink,
+		}
+		target := alertTarget("nas", "icmp")
+		target.Addr = "100.64.0.8"
+		target.FailThreshold = 1
+		target.Interval = time.Hour
+		target.Checks = []check{chk}
+		var cfg Config
+		cfg.Targets = []Target{*target}
+		reg := prometheus.NewRegistry()
+		ctx, cancel := context.WithCancel(context.Background())
+		a := healthWatchApp(t, &cfg, reg, false, healthAfter(release))
+		chk.app = a
+		p := prober.New().WithSpread(false).WithMetricNamespace("tailwatch")
+		done := make(chan *runtimeRegistry, 1)
+		go func() { done <- a.startCollectors(ctx, p) }()
+		t.Cleanup(func() {
+			cancel()
+			stopRuntime(<-done)
+		})
+
+		synctest.Wait()
+		deliveredAfterFailure := signaled(failed)
+		close(release)
+		synctest.Wait()
+
+		var downs []Transition
+		for _, tr := range sink.snapshot() {
+			if tr.Target.Name == "nas" && tr.To == StateDown {
+				downs = append(downs, tr)
+			}
+		}
+		if len(downs) != 0 {
+			t.Fatalf("nas emitted DOWN (health after failure: %v): %+v", deliveredAfterFailure, downs)
+		}
+		if got := gotState(a.alerts, "nas"); got != StateSuppressed {
+			t.Fatalf("nas %s, want SUPPRESSED", got)
+		}
+	})
+}
+
+func TestLocalProbeDoesNotWaitForHealth(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ran := make(chan struct{})
+		release := make(chan struct{})
+		chk := &startupFailCheck{
+			label: "tcp:9", failed: ran, once: sync.Once{}, app: nil, sink: nil,
+		}
+		target := alertTarget("disk", "tcp:9")
+		target.Addr = "127.0.0.1"
+		target.Network = NetworkLocal
+		target.Interval = time.Hour
+		target.Checks = []check{chk}
+		var cfg Config
+		cfg.Targets = []Target{*target}
+		ctx, cancel := context.WithCancel(context.Background())
+		a := healthWatchApp(t, &cfg, prometheus.NewRegistry(), false, healthAfter(release))
+		chk.app = a
+		p := prober.New().WithSpread(false).WithMetricNamespace("tailwatch")
+		done := make(chan *runtimeRegistry, 1)
+		go func() { done <- a.startCollectors(ctx, p) }()
+		t.Cleanup(func() {
+			cancel()
+			stopRuntime(<-done)
+		})
+
+		synctest.Wait()
+		select {
+		case <-ran:
+		default:
+			t.Fatal("local check did not run before the health watch sent a message")
+		}
+	})
+}
+
+func TestHealthStartWaitGivesUp(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ran := make(chan struct{})
+		chk := &startupFailCheck{
+			label: "tcp:9", failed: ran, once: sync.Once{}, app: nil, sink: nil,
+		}
+		target := alertTarget("nas", "icmp")
+		target.Addr = "100.64.0.8"
+		target.FailThreshold = 1
+		target.Interval = time.Hour
+		target.Checks = []check{chk}
+		var cfg Config
+		cfg.Targets = []Target{*target}
+		ctx, cancel := context.WithCancel(context.Background())
+		a := healthWatchApp(t, &cfg, prometheus.NewRegistry(), false, silentHealthBus)
+		chk.app = a
+		p := prober.New().WithSpread(false).WithMetricNamespace("tailwatch")
+		done := make(chan *runtimeRegistry, 1)
+		go func() { done <- a.startCollectors(ctx, p) }()
+		t.Cleanup(func() {
+			cancel()
+			stopRuntime(<-done)
+		})
+
+		synctest.Wait()
+		time.Sleep(selfHealthStartWait - time.Nanosecond)
+		synctest.Wait()
+		select {
+		case <-ran:
+			t.Fatal("tailnet check ran before the health wait elapsed")
+		default:
+		}
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		select {
+		case <-ran:
+		default:
+			t.Fatal("tailnet check did not run when the health wait elapsed")
+		}
+	})
+}
+
+func TestStartCollectorsRestoresImpairmentBeforeProbes(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	clock := newRestartClock(start)
+	first := newRestartRig(t, dir, clock)
+	first.start()
+	first.nextNote(healthNotify(ipn.Stopped))
+	first.advance(impairedEventDelay)
+	waitEvents(t, first.sink(), 1)
+	first.stop()
+
+	second := newHarness(t, harnessOpts{
+		sinks: []SinkConfig{restartSink()}, stateDir: dir, tags: nil, intake: 0, scripts: nil, clock: nil,
+	})
+	target := alertTarget("nas", "icmp")
+	target.Addr = "100.64.0.8"
+	var cfg Config
+	cfg.Targets = []Target{*target}
+	metrics := prometheus.NewRegistry()
+	ctx, cancel := context.WithCancel(context.Background())
+	a := healthWatchApp(t, &cfg, metrics, false, silentHealthBus)
+	a.notify = second.n
+	done := make(chan *runtimeRegistry, 1)
+	go func() { done <- a.startCollectors(ctx, nil) }()
+	t.Cleanup(func() {
+		cancel()
+		stopRuntime(<-done)
+		second.n.Stop()
+	})
+
+	deadline := time.Now().Add(time.Second)
+	var impaired, targetState float64
+	var impairedOK, stateOK bool
+	for time.Now().Before(deadline) {
+		impaired, impairedOK = gaugeValue(t, metrics, "tailwatch_collector_impaired")
+		targetState, stateOK = gaugeValue(t, metrics, "tailwatch_target_state")
+		if impairedOK && impaired == 1 && stateOK && targetState == float64(StateSuppressed) {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("impaired registered=%v value=%v target_state registered=%v value=%v, want 1 and %s with the bus silent",
+		impairedOK, impaired, stateOK, targetState, StateSuppressed)
+}
+
+// signaled reports whether ch can be received from without blocking.
+func signaled(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+// startupFailCheck fails every run and closes failed on the first call.
+type startupFailCheck struct {
+	label  string
+	failed chan struct{}
+	once   sync.Once
+	app    *app
+	sink   *transitionSink
+}
+
+func (c *startupFailCheck) String() string { return c.label }
+func (c *startupFailCheck) Kind() string   { return checkTCP }
+
+func (c *startupFailCheck) Run(context.Context, netEnv, *Target) (Result, error) {
+	if c.app != nil && c.app.alerts != nil && c.sink != nil {
+		c.app.alerts.addConsumer(c.sink)
+	}
+	err := errors.New("down")
+	c.once.Do(func() { close(c.failed) })
+	return Result{
+		Target: nil, Check: c.label, Kind: c.Kind(), Start: time.Time{},
+		Generation: 0, Latency: 0, Err: err, Ping: nil,
+	}, err
+}
+
+// transitionSink records alert transitions. It is added from the check so it
+// is registered before that check's result is published.
+type transitionSink struct {
+	mu  sync.Mutex
+	got []Transition
+}
+
+func (s *transitionSink) ObserveTransition(tr Transition) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.got = append(s.got, tr)
+}
+
+func (s *transitionSink) snapshot() []Transition {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Transition(nil), s.got...)
+}
+
+// healthAfter delivers Running with network-status on the health watch once
+// release is closed. Other subscriptions see a running bus.
+func healthAfter(release <-chan struct{}) func(context.Context, ipn.NotifyWatchOpt) (ipnWatch, error) {
+	return func(watchCtx context.Context, mask ipn.NotifyWatchOpt) (ipnWatch, error) {
+		stateBit, healthBit := healthWatchBits(mask)
+		if !stateBit || !healthBit {
+			return runningBus(watchCtx, mask)
+		}
+		ch := make(chan watchResult, 1)
+		go func() {
+			select {
+			case <-watchCtx.Done():
+				ch <- watchResult{n: ipn.Notify{}, err: watchCtx.Err()}
+			case <-release:
+				ch <- watchResult{
+					n:   healthNotify(ipn.Running, tsconst.HealthWarnableNetworkStatus),
+					err: nil,
+				}
+				<-watchCtx.Done()
+				ch <- watchResult{n: ipn.Notify{}, err: watchCtx.Err()}
+			}
+		}()
+		return &ctlWatch{ch: ch}, nil
+	}
+}
+
+// silentHealthBus never delivers a health snapshot. The watch stays open
+// until the context ends. Other subscriptions see a running bus.
+func silentHealthBus(ctx context.Context, mask ipn.NotifyWatchOpt) (ipnWatch, error) {
+	stateBit, healthBit := healthWatchBits(mask)
+	if !stateBit || !healthBit {
+		return runningBus(ctx, mask)
+	}
+	ch := make(chan watchResult, 1)
+	go func() {
+		<-ctx.Done()
+		ch <- watchResult{n: ipn.Notify{}, err: ctx.Err()}
+	}()
+	return &ctlWatch{ch: ch}, nil
+}
+
+func stopRuntime(reg *runtimeRegistry) {
+	if reg == nil {
+		return
+	}
+	reg.mu.Lock()
+	var stops []func() error
+	for _, group := range reg.probes {
+		stops = append(stops, group...)
+	}
+	reg.mu.Unlock()
+	for _, stop := range stops {
+		_ = stop()
+	}
+	reg.pool.shutdown()
 }
 
 // healthWatchBits reports the two IPN bus bits the collector health watch

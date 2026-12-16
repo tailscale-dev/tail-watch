@@ -14,7 +14,7 @@
 
 - [x] 3.1 Add `collector.impaired` and `collector.recovered` to `EventType`, `knownEventTypes`, and PagerDuty's allowed and default `events` in `cmd/tail-watch/config_sinks.go`; add the event constructors and the `tailscaled` payload object in `cmd/tail-watch/event.go`
 - [x] 3.2 Add the notifier entry points that enqueue the two events (no incident, routes and `match` ignored) in `cmd/tail-watch/notify.go`, and the new types in every `EventType` switch in `cmd/tail-watch/incidents.go`
-- [x] 3.3 Render the two events in `cmd/tail-watch/slack.go`, `cmd/tail-watch/teams.go` and `cmd/tail-watch/pagerduty.go` (trigger/resolve, dedup key `tail-watch-collector/<collector>`)
+- [x] 3.3 Render the two events in `cmd/tail-watch/slack.go`, `cmd/tail-watch/teams.go` and `cmd/tail-watch/pagerduty.go` (trigger/resolve, dedup key `tail-watch-collector:<collector>`)
 - [x] 3.4 Add tests and goldens: `event_test.go`, `notify_test.go`, `config_sinks_test.go`, `slack_test.go`, `teams_test.go`, `pagerduty_test.go`, `testdata/{payload,slack,teams,pagerduty}/collector-*.json`, and rows for the new Teams goldens in `teamsHeadlineColors` in `teams_render_test.go`
 
 ## 4. Wiring
@@ -32,3 +32,10 @@
 - [x] 6.1 `go build ./...`, `go vet ./...`, `go test ./...` (`mise run check`, including golangci-lint), `mise run vulncheck`
 - [x] 6.2 `openspec validate add-tailscaled-health --strict`, `openspec validate --specs --strict`, markdownlint-cli2 0.24.2
 - [x] 6.3 Live check on `scripts/live-stack.sh` with one fixture really down: impair the collector's tailscaled (`tailscale down` restarts the container under containerboot, so flush the collector's `eth0` address to raise `network-status`); expect `collector.impaired`, no `target.down`, the metrics, then after restoring the network `collector.recovered` and one `target.down` for the really-down target only
+
+## 7. Review fixes
+
+- [x] 7.1 PagerDuty collector `dedup_key` `tail-watch-collector:<name>` (hashed past 255 characters), with a collision test against a target named `tail-watch-collector`
+- [x] 7.2 `resetImpairedDownLocked` gives each affected DOWN target a new generation, with a test of an in-flight failure crossing recovery at `fail_threshold: 1`
+- [x] 7.3 Persist an announced impairment in `notification-state.json` and restore it at startup (D8), with a process-restart test whose trigger was acknowledged
+- [x] 7.4 Schedule tailnet targets only after the health watch's first message or connection error, at most 5 seconds (D9), with tests for the broken-network start and an undelayed local target

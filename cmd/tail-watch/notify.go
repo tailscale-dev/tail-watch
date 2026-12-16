@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -385,22 +386,35 @@ func (n *notifier) watchFirstRound(ctx context.Context) {
 	n.wakeLocked()
 }
 
-// collectorImpaired enqueues one collector.impaired event. The event has no
-// target, so it opens no incident and routes and match do not apply.
+// collectorImpaired enqueues one collector.impaired event and records it until
+// collector.recovered. The event has no target, so it opens no incident and
+// routes and match do not apply.
 func (n *notifier) collectorImpaired(since time.Time, errText, state string, warnings, deps []string) {
 	n.enqueueCollector(func(id string, at time.Time) Event {
 		return newCollectorImpairedEvent(id, n.cfg.Collector, at, since, errText, state, warnings, deps)
+	}, func() {
+		n.b.impairment = &announcedImpairment{
+			Since: since, Error: errText, State: state, Warnings: slices.Clone(warnings),
+		}
 	})
 }
 
-// collectorRecovered enqueues the collector.recovered that ends an announced impairment.
+// collectorRecovered enqueues the collector.recovered that ends an announced
+// impairment and clears the record in the same commit.
 func (n *notifier) collectorRecovered(since time.Time, errText, state string, warnings, deps []string) {
 	n.enqueueCollector(func(id string, at time.Time) Event {
 		return newCollectorRecoveredEvent(id, n.cfg.Collector, at, since, errText, state, warnings, deps)
-	})
+	}, func() { n.b.impairment = nil })
 }
 
-func (n *notifier) enqueueCollector(build func(id string, at time.Time) Event) {
+// restoredImpairment returns the announced impairment loaded from state, or nil.
+func (n *notifier) restoredImpairment() *announcedImpairment {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.b.impairment.clone()
+}
+
+func (n *notifier) enqueueCollector(build func(id string, at time.Time) Event, update func()) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	id, ok := n.newIDLocked(prefixEvent)
@@ -408,6 +422,7 @@ func (n *notifier) enqueueCollector(build func(id string, at time.Time) Event) {
 		return
 	}
 	n.enqueueLocked(build(id, n.clock.Now()))
+	update()
 	n.commitLocked()
 	n.wakeLocked()
 }

@@ -123,6 +123,36 @@ func TestEscalationWhileCollectorImpaired(t *testing.T) {
 	}
 }
 
+func TestInFlightFailureAfterImpairment(t *testing.T) {
+	t.Parallel()
+	target := alertTarget("web", warnTier)
+	target.FailThreshold = 1
+	al, _, tr := testAlerter(t, []*Target{target}, nil)
+	pass(al, target)
+	failTier(al, target, warnTier, layerService, 1)
+	got := tr.wait(t, 1)
+	if got[0].To != StateDown || got[0].Check != warnTier || downSeverity(got[0], nil) != SeverityWarn {
+		t.Fatalf("trip %+v severity %s", got[0], downSeverity(got[0], nil))
+	}
+	al.SetCollectorImpaired(true)
+	inflight := al.generation(target.Name)
+	al.SetCollectorImpaired(false)
+	stale := failClass(target, warnTier, layerService, time.Time{})
+	stale.Err = errors.New("connection refused")
+	stale.Generation = inflight
+	al.ObserveClassified(stale)
+	tr.expectQuiet(t, 1)
+	fresh := stale
+	fresh.Generation = al.generation(target.Name)
+	al.ObserveClassified(fresh)
+	got = tr.wait(t, 2)
+	esc := got[1]
+	if esc.From != StateDown || esc.To != StateDown || esc.Check != warnTier ||
+		downSeverity(esc, nil) != SeverityPage {
+		t.Fatalf("escalation %+v severity %s", esc, downSeverity(esc, nil))
+	}
+}
+
 func failRefused(al *alerter, target *Target, n int) {
 	for range n {
 		cl := failClass(target, warnTier, layerService, time.Time{})

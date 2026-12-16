@@ -164,7 +164,7 @@ func TestPagerDutyCollectorImpairment(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := decodePD(t, raw)
-	if req.EventAction != pdActionTrigger || req.DedupKey != "tail-watch-collector/monitor-nyc" {
+	if req.EventAction != pdActionTrigger || req.DedupKey != "tail-watch-collector:monitor-nyc" {
 		t.Fatalf("trigger action %s key %s", req.EventAction, req.DedupKey)
 	}
 	if req.Payload == nil || req.Payload.Source != "monitor-nyc" || req.Payload.Component != pdComponentTailscaled ||
@@ -200,7 +200,7 @@ func TestPagerDutyCollectorImpairment(t *testing.T) {
 		t.Fatal(err)
 	}
 	req = decodePD(t, raw)
-	if req.EventAction != pdActionResolve || req.DedupKey != "tail-watch-collector/monitor-nyc" || req.Payload != nil {
+	if req.EventAction != pdActionResolve || req.DedupKey != "tail-watch-collector:monitor-nyc" || req.Payload != nil {
 		t.Fatalf("resolve %+v", req)
 	}
 
@@ -215,8 +215,64 @@ func TestPagerDutyCollectorImpairment(t *testing.T) {
 		t.Fatal(err)
 	}
 	req = decodePD(t, raw)
-	if req.DedupKey != "tail-watch-collector/tail-watch" || req.Payload.Source != "tail-watch" {
+	if req.DedupKey != "tail-watch-collector:tail-watch" || req.Payload.Source != "tail-watch" {
 		t.Fatalf("empty collector %+v source %s", req.DedupKey, req.Payload.Source)
+	}
+}
+
+func TestPagerDutyCollectorDedupKeyDoesNotCollide(t *testing.T) {
+	t.Parallel()
+	tr := goldenTransition()
+	target := nasTarget()
+	target.Name = "tail-watch-collector"
+	tr.Target = target
+	tr.Check = "icmp"
+	down := newDownEvent("evt_collide", goldenCollector(), tr)
+
+	col := CollectorInfo{Name: "icmp", TailscaleIP: ""}
+	impaired := newCollectorImpairedEvent(
+		"evt_imp",
+		col,
+		collectorSince().Add(time.Minute),
+		collectorSince(),
+		"tailscaled state NeedsLogin",
+		"NeedsLogin",
+		nil,
+		nil,
+	)
+	s := newPagerDutySink(pdSinkCfg(), col, nil)
+	targetKey := s.triggerRequest(down).DedupKey
+	collectorKey := s.collectorTrigger(impaired).DedupKey
+	if targetKey == collectorKey {
+		t.Fatalf("dedup keys collide at %q", targetKey)
+	}
+}
+
+func TestPagerDutyCollectorDedupKeyLongName(t *testing.T) {
+	t.Parallel()
+	exactName := strings.Repeat("n", pdMaxDedup-len(pdCollectorPrefix))
+	if got := pagerDutyCollectorDedupKey(exactName); got != pdCollectorPrefix+exactName || len(got) != pdMaxDedup {
+		t.Fatalf("exact key len %d %q", len(got), got)
+	}
+	long := "x" + exactName
+	sum := sha256.Sum256([]byte(long))
+	want := pdCollectorPrefix + hex.EncodeToString(sum[:])[:pdDedupHashHex]
+	if got := pagerDutyCollectorDedupKey(long); got != want || len(got) > pdMaxDedup {
+		t.Fatalf("long key %q want %q", got, want)
+	}
+	col := CollectorInfo{Name: long, TailscaleIP: ""}
+	since := collectorSince()
+	impaired := newCollectorImpairedEvent(
+		"evt_long", col, since.Add(time.Minute), since, "tailscaled state NeedsLogin", "NeedsLogin", nil, nil,
+	)
+	recovered := newCollectorRecoveredEvent(
+		"evt_long_r", col, since.Add(2*time.Minute), since, "tailscaled state NeedsLogin", "NeedsLogin", nil, nil,
+	)
+	s := newPagerDutySink(pdSinkCfg(), col, nil)
+	trig := s.collectorTrigger(impaired).DedupKey
+	res := collectorResolve(recovered).DedupKey
+	if trig != want || res != want {
+		t.Fatalf("trigger %q resolve %q want %q", trig, res, want)
 	}
 }
 

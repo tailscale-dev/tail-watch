@@ -119,3 +119,42 @@ metrics.
 - **WHEN** the collector runs with `collector.local_only: true`
 - **THEN** it opens no IPN bus subscription and `/metrics` has no
   `tailwatch_collector_impaired` series
+
+### Requirement: Announced impairment survives a restart
+
+With `collector.state_dir` set, the notification state SHALL record an impairment when its
+`collector.impaired` is queued and clear it when its `collector.recovered` is queued. At
+startup a recorded impairment SHALL be restored as impaired and already announced, with
+its original start time and reasons, and then end as any impairment does.
+
+#### Scenario: Restart with tailscaled healthy
+
+- **GIVEN** PagerDuty accepted the `collector.impaired` trigger for an impairment that
+  started at 10:00:00
+- **WHEN** tail-watch restarts at 10:05:00 and tailscaled is `Running` with no impairing
+  warning
+- **THEN** tailnet targets stay `SUPPRESSED` until 10:05:30, and one
+  `collector.recovered` with `since` 10:00:00 and the original `error` resolves the alert
+
+#### Scenario: Restart while still impaired
+
+- **WHEN** tail-watch restarts while the recorded impairment's condition still holds
+- **THEN** no second `collector.impaired` is sent, and one `collector.recovered` is sent
+  when the impairment ends
+
+### Requirement: Health known before tailnet probes start
+
+When the health watch is on, the collector SHALL start `network: local` targets at once
+and SHALL start tailnet targets only after the watch's first message or first connection
+error, or after 5 seconds, whichever comes first.
+
+#### Scenario: Started with a broken network
+
+- **WHEN** tail-watch starts while tailscaled is `Running` and reports `network-status`,
+  and a tailnet target with `fail_threshold: 1` fails its first check
+- **THEN** no `target.down` is emitted and the target is `SUPPRESSED`
+
+#### Scenario: Local target not delayed
+
+- **WHEN** the watch's first message takes 3 seconds to arrive
+- **THEN** a `network: local` target's first check runs without waiting for it

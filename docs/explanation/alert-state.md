@@ -190,6 +190,10 @@ working, so data-plane checks still answer truthfully. Suppressing on
 unreachable. `no-derp-connection` is only the home DERP region. Other regions
 and direct paths can still carry checks.
 
+At startup, `network: local` targets are probed at once, and tailnet targets
+wait for the health watch's first message or connection error, or for 5
+seconds.
+
 While the collector is impaired, every target whose network is not `local`
 is treated as if an ancestor were down. `UNKNOWN`, `UP`, held and releasing
 targets move to `SUPPRESSED` with no alert. A target already `DOWN` stays
@@ -208,6 +212,13 @@ announced impairment ends, tail-watch logs `collector recovered` and sends
 `collector.recovered`. Suppressed targets with no other down ancestor are
 released and rechecked, the same way a recovered router releases the devices
 behind it. A parent that is still down keeps its children suppressed.
+
+With `collector.state_dir`, queueing `collector.impaired` records the
+impairment in `notification-state.json`, and queueing `collector.recovered`
+clears that record. A restart restores it as already announced. A healthy
+tailscaled then ends it with one `collector.recovered` that keeps the original
+`since` and `error`. A tailscaled that is still impaired does not send a
+second `collector.impaired`.
 
 The fields are in the [event payload reference](../reference/payload.md).
 The gauges are in the [metrics reference](../reference/metrics.md).

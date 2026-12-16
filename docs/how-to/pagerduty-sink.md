@@ -82,8 +82,12 @@ both. Use a different integration key for each collector when that matters.
 
 A collector whose own tailscaled stays impaired for one minute triggers one
 alert, and `collector.recovered` resolves it. The `dedup_key` is
-`tail-watch-collector/<collector name>`. An empty name is sent as
-`tail-watch`, so that key is `tail-watch-collector/tail-watch`.
+`tail-watch-collector:<collector name>`. An empty name is sent as
+`tail-watch`, so that key is `tail-watch-collector:tail-watch`. When
+that key would be longer than 255 characters, it is
+`tail-watch-collector:` plus the first 16 hex digits of the SHA-256 of
+the name. The colon keeps it distinct from a target key, which is
+`<target>/<check>` or a hash.
 `payload.source` is that name and `payload.component` is `tailscaled`. The
 summary names the collector and the error. Details include the tailscaled
 state and warnings, when the impairment started, the suppressed target names,

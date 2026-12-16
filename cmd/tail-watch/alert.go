@@ -740,6 +740,7 @@ func (a *alerter) resetImpairedDownLocked() {
 			cs.runStart = time.Time{}
 			cs.escalateAfter = time.Time{}
 		}
+		ts.generation = a.newGeneration()
 	}
 }
 

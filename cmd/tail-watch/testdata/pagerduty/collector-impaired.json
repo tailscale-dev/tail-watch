@@ -1,6 +1,6 @@
 {
   "event_action": "trigger",
-  "dedup_key": "tail-watch-collector/monitor-nyc",
+  "dedup_key": "tail-watch-collector:monitor-nyc",
   "payload": {
     "summary": "monitor-nyc: tailscaled state NeedsLogin; health warning login-state",
     "source": "monitor-nyc",

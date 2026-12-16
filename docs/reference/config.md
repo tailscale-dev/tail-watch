@@ -137,9 +137,11 @@ heartbeat:
 
 `state_dir` holds:
 
-- `notification-state.json`: open incidents, per-sink delivery state, and the
-  pending events of `queue: disk` sinks. Mode `0600`. Written whenever
-  `state_dir` is set and at least one sink exists.
+- `notification-state.json`: open incidents, per-sink delivery state, the
+  pending events of `queue: disk` sinks, and an announced collector impairment
+  that has not yet recovered. A file written before that field existed still
+  loads. Mode `0600`. Written whenever `state_dir` is set and at least one
+  sink exists.
 - `routes.json`: routes created in the UI. Mode `0600`. Read only when the UI
   is on. See [Manage monitors in the UI](../how-to/monitor-ui.md).
 - `targets.json`: monitors created in the UI. Mode `0600`. Read only when the UI

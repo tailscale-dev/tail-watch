@@ -25,7 +25,7 @@ const (
 	pdMaxErrorLen  = 300
 
 	pdTestPrefix          = "tail-watch-test/"
-	pdCollectorTarget     = "tail-watch-collector"
+	pdCollectorPrefix     = "tail-watch-collector:"
 	pdComponentTailscaled = "tailscaled"
 	pdDefaultSource       = "tail-watch"
 	pdLinkText            = "tail-watch monitor"
@@ -287,7 +287,7 @@ func (s *pagerDutySink) collectorTrigger(ev Event) pdRequest {
 	return pdRequest{
 		RoutingKey:  "",
 		EventAction: pdActionTrigger,
-		DedupKey:    pagerDutyDedupKey(pdCollectorTarget, name),
+		DedupKey:    pagerDutyCollectorDedupKey(name),
 		Payload:     collectorPayload(ev, name),
 		Links:       s.collectorLinks(),
 	}
@@ -298,7 +298,7 @@ func collectorResolve(ev Event) pdRequest {
 	return pdRequest{
 		RoutingKey:  "",
 		EventAction: pdActionResolve,
-		DedupKey:    pagerDutyDedupKey(pdCollectorTarget, name),
+		DedupKey:    pagerDutyCollectorDedupKey(name),
 		Payload:     nil,
 		Links:       nil,
 	}
@@ -348,6 +348,15 @@ func (s *pagerDutySink) links(ev Event) []pdLink {
 		Href: strings.TrimRight(s.cfg.StatusURL, "/") + "/#" + ev.Target.Name,
 		Text: pdLinkText,
 	}}
+}
+
+func pagerDutyCollectorDedupKey(name string) string {
+	key := pdCollectorPrefix + name
+	if len(key) <= pdMaxDedup {
+		return key
+	}
+	sum := sha256.Sum256([]byte(name))
+	return pdCollectorPrefix + hex.EncodeToString(sum[:])[:pdDedupHashHex]
 }
 
 func pagerDutyDedupKey(target, check string) string {
