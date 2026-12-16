@@ -133,8 +133,10 @@ Rules:
 - A server can echo a request header into its body. Before a body excerpt goes into a
   `body missing` error, every configured header value in it is replaced with
   `[header]`, on the whole body before truncation, so no value or prefix of one
-  reaches the error. The longest value is replaced first: when one value contains
-  another, replacing the shorter first would break the longer one's match and leak it.
+  reaches the error. Every occurrence of every value is found in the original body and
+  the union of those spans becomes `[header]`. Replacing values one after another leaks
+  either way: shorter first breaks a value that contains it, and longer first breaks a
+  value that overlaps it (`abc-def` and `def-ghi-jkl` in `abc-def-ghi-jkl` left `abc-`).
 - A target with `http_headers` and no `http:` check fails to load, so a setting is
   never silently ignored.
 - Error messages name the target and the header name, never the value.

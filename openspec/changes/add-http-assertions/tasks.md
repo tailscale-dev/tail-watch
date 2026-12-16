@@ -30,7 +30,7 @@
 - [x] 4.6 Require a valid host for a `Host` header (`httpguts.ValidHostHeader`) in `checks_http.go`; Host case in `TestHTTPHeaderRejections`
 - [x] 4.7 Test a header value that straddles the 300-byte excerpt boundary in `checks_http_test.go`
 - [x] 4.8 `docs/reference/checks.md`: the credential denylist is a guard, not a guarantee; viewers see redacted values
-- [x] 4.9 Redact the longest header value first in `bodyExcerpt`, so a value nested in another cannot break its match; nested-values test
+- [x] 4.9 Redact the union of all header-value matches in `bodyExcerpt`, so a nested or overlapping value cannot break another's match; nested and overlapping tests
 - [x] 4.10 Reject `Accept-Encoding` (it turns off Go's gzip decompression); row in `TestHTTPHeaderRejections`; `docs/reference/checks.md`
 - [x] 4.11 Test the case-insensitive legacy prefix (`HTTP://`, `HtTpS://`) in `checks_http_test.go`
 

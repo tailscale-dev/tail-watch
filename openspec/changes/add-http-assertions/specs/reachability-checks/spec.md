@@ -139,6 +139,12 @@ check string, log line, error, metric label or event payload.
 - **THEN** the error's body excerpt shows `[header]` in its place and does not contain
   `secretish`
 
+#### Scenario: Overlapping header values redacted
+
+- **WHEN** a target sets `A-Short: abc-def` and `B-Long: def-ghi-jkl`, and the server
+  echoes `abc-def-ghi-jkl` in a body that fails the text check
+- **THEN** the error's body excerpt shows `[header]` and contains neither `abc` nor `jkl`
+
 ### Requirement: HTTP header restrictions
 
 Loading SHALL reject an `http_headers` entry with an invalid name, an empty or invalid

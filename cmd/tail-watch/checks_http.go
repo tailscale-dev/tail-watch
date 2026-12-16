@@ -284,14 +284,12 @@ func (c httpCheck) Run(ctx context.Context, env netEnv, t *Target) (Result, erro
 
 // bodyExcerpt redacts configured header values on the full body, then keeps
 // the first httpExcerpt bytes. Redacting after the cut would leave the prefix
-// of a value that straddles the boundary. The longest value is replaced
-// first, so a shorter value nested inside a longer one cannot split it.
+// of a value that straddles the boundary. Overlapping matches are one span, so
+// a prefix of either value cannot remain.
 func bodyExcerpt(body []byte, t *Target) string {
 	s := string(body)
 	if t != nil {
-		for _, value := range headerValuesLongestFirst(t.HTTPHeaders) {
-			s = strings.ReplaceAll(s, value, "[header]")
-		}
+		s = redactBodyValues(s, t.HTTPHeaders)
 	}
 	if len(s) > httpExcerpt {
 		s = s[:httpExcerpt]
@@ -299,27 +297,57 @@ func bodyExcerpt(body []byte, t *Target) string {
 	return s
 }
 
-// headerValuesLongestFirst copies header values, skipping empties, longest
-// first. Equal lengths are ordered by the value. The copy leaves HTTPHeaders
-// in its original order.
-func headerValuesLongestFirst(headers []httpHeader) []string {
-	values := make([]string, 0, len(headers))
+// valueSpan is a half-open byte range of the original body.
+type valueSpan struct {
+	start int
+	end   int
+}
+
+func redactBodyValues(body string, headers []httpHeader) string {
+	var spans []valueSpan
 	for _, h := range headers {
 		if h.Value == "" {
 			continue
 		}
-		values = append(values, h.Value)
-	}
-	slices.SortFunc(values, func(a, b string) int {
-		if len(a) != len(b) {
-			if len(a) > len(b) {
-				return -1
+		for from := 0; from < len(body); {
+			rel := strings.Index(body[from:], h.Value)
+			if rel < 0 {
+				break
 			}
-			return 1
+			start := from + rel
+			spans = append(spans, valueSpan{start: start, end: start + len(h.Value)})
+			from = start + 1
 		}
-		return strings.Compare(a, b)
+	}
+	if len(spans) == 0 {
+		return body
+	}
+	slices.SortFunc(spans, func(a, b valueSpan) int {
+		if a.start != b.start {
+			return a.start - b.start
+		}
+		return a.end - b.end
 	})
-	return values
+	merged := []valueSpan{spans[0]}
+	for _, sp := range spans[1:] {
+		last := merged[len(merged)-1]
+		if sp.start <= last.end {
+			if sp.end > last.end {
+				merged[len(merged)-1].end = sp.end
+			}
+			continue
+		}
+		merged = append(merged, sp)
+	}
+	var b strings.Builder
+	at := 0
+	for _, sp := range merged {
+		b.WriteString(body[at:sp.start])
+		b.WriteString("[header]")
+		at = sp.end
+	}
+	b.WriteString(body[at:])
+	return b.String()
 }
 
 func applyHTTPHeaders(req *http.Request, t *Target) {

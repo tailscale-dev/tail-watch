@@ -934,6 +934,14 @@ func TestUIBrowserHTTPEditRoundTrip(t *testing.T) {
 	stubProbe(t, page, &probe)
 	startAdd(t, page, "web", "10.20.0.50")
 	i := addCheck(t, page, "http")
+	ph, phErr := checkRowLoc(page, i).Locator(".check-status").GetAttribute("placeholder")
+	if phErr != nil || ph != "2xx,302" {
+		t.Errorf("status placeholder = %q (%v)", ph, phErr)
+	}
+	hint, hintErr := page.Locator(`[data-field="checks"] > .hint`).TextContent()
+	if hintErr != nil || !strings.Contains(hint, "accept any status from 200 through 399") {
+		t.Errorf("checks hint = %q (%v)", hint, hintErr)
+	}
 	choose(t, checkRowLoc(page, i).Locator(".check-scheme"), "https")
 	fillRow(t, page, i, "path", "/admin")
 	fillRow(t, page, i, "status", "401")

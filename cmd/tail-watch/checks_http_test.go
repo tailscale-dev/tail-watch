@@ -401,25 +401,36 @@ func TestHTTPBodyExcerptRedactsNestedValues(t *testing.T) {
 
 func TestHTTPBodyExcerptRedactsOverlappingValues(t *testing.T) {
 	t.Parallel()
-	const left = "abc-def"
-	const right = "def-ghi"
+	const short = "abc-def"
+	const long = "def-ghi-jkl"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, "abc-def-ghi")
+		_, _ = io.WriteString(w, "abc-def-ghi-jkl")
 	}))
 	t.Cleanup(srv.Close)
 	chk := mustHTTP(t, "http:"+srv.URL+"/|not-in-body")
 	headers := []httpHeader{
-		{Name: "X-Left", Value: left},
-		{Name: "X-Right", Value: right},
+		{Name: "A-Short", Value: short},
+		{Name: "B-Long", Value: long},
 	}
 	_, err := chk.Run(context.Background(), new(fakeEnv), testTarget(httpHost(t, srv.URL), headers))
 	if err == nil {
 		t.Fatal("expected body mismatch")
 	}
 	msg := err.Error()
-	if strings.Contains(msg, left) || strings.Contains(msg, right) {
-		t.Fatalf("error contains a header value: %s", msg)
+	if !strings.Contains(msg, "[header]") {
+		t.Fatalf("error %s", msg)
+	}
+	if strings.Contains(msg, "abc") || strings.Contains(msg, "jkl") {
+		t.Fatalf("error contains a header fragment: %s", msg)
+	}
+	for _, value := range []string{short, long} {
+		for i := 0; i+4 <= len(value); i++ {
+			part := value[i : i+4]
+			if strings.Contains(msg, part) {
+				t.Fatalf("error contains %q: %s", part, msg)
+			}
+		}
 	}
 }
 
