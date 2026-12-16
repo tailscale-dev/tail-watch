@@ -376,16 +376,30 @@ func (n *notifier) snapshotsByName() map[string]alertSnapshot {
 	return out
 }
 
-// releaseSilencedLocked opens or escalates name from its latest snapshot.
-// The snapshot's sequence is recorded and acknowledged only when that open
-// or escalation changed the book, so older queued transitions cannot close
-// the released incident or page twice. A release that changes nothing leaves
-// the sequence alone, as does a missing, removed or non-DOWN snapshot, so a
+// releaseSilencedLocked queues what name should send from its latest snapshot.
+// A snapshot that is still flapping queues one target.flapping, whether or
+// not an incident is open, and does not open or escalate. A non-flapping DOWN
+// snapshot opens a down when no incident is open and otherwise escalates.
+// The snapshot's sequence is recorded and acknowledged only when a
+// notification was queued, so reconcile does not apply that snapshot again
+// on this tick and older queued transitions cannot close a released incident
+// or page twice. A release that queues nothing leaves the sequence alone, as
+// does a missing, removed or non-DOWN snapshot that is not flapping, so a
 // queued transition still applies. The event time is now, so a long silence
-// does not expire or mark the page late.
+// does not expire or mark the notification late. paged is true when any
+// notification was queued, including target.flapping.
 func (n *notifier) releaseSilencedLocked(name string, s alertSnapshot, now time.Time) bool {
 	page := false
-	if s.Name == name && !s.Removed && s.State == StateDown {
+	if s.Name == name && !s.Removed && s.Flapping {
+		tr := transitionOfSnapshot(s)
+		tr.At = now
+		tr.Flapping = true
+		id, ok := n.newIDLocked(prefixEvent)
+		if ok {
+			n.enqueueOn(newFlappingEvent(id, n.cfg.Collector, tr), tr.Target.Route)
+			page = true
+		}
+	} else if s.Name == name && !s.Removed && s.State == StateDown {
 		tr := transitionOfSnapshot(s)
 		tr.At = now
 		tr.Flapping = false

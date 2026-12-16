@@ -136,6 +136,12 @@ is invalid. A file that cannot be decoded SHALL be logged at error and startup S
 with no silences. With the UI off it SHALL leave a present file unread with a warning, and
 `--once` SHALL not read it.
 
+#### Scenario: Stored silence too long
+
+- **WHEN** `silences.json` holds a silence whose `ends_at` is more than 24 hours after the
+  current time, even though it is within 24 hours of its `created_at`
+- **THEN** it is skipped with a warning and the target is not silenced
+
 #### Scenario: Silence survives a restart
 
 - **WHEN** `web` is silenced until 12:00 and tail-watch restarts at 11:00
@@ -197,8 +203,8 @@ as usual. A target that went down and recovered during a silence SHALL get no ev
 When a silence ends, by expiry or `DELETE`, a target that is still `DOWN` with no open
 incident SHALL get one `target.down`, and one that has an open incident SHALL escalate when
 its tripping check now outranks the incident. The down's `time` SHALL be when the silence
-ended and its `since` the original down time. A target that is `UP` or `SUPPRESSED` SHALL
-get nothing.
+ended and its `since` the original down time. A target still flapping SHALL get one
+`target.flapping` and no down. A target that is `UP` or `SUPPRESSED` SHALL get nothing.
 
 #### Scenario: Still down at expiry
 
@@ -217,6 +223,12 @@ get nothing.
 - **WHEN** `web` was paged before its silence, stays DOWN at the same severity, and the
   silence ends
 - **THEN** no second `target.down` is sent and the incident stays open
+
+#### Scenario: Still flapping at expiry
+
+- **WHEN** `web` crossed `flap_limit` under its silence and is still flapping when the
+  silence ends
+- **THEN** one `target.flapping` is queued, no `target.down` is sent and no incident opens
 
 #### Scenario: Ended early
 
@@ -277,7 +289,7 @@ events SHALL NOT count in `tailwatch_notify_dropped_total`.
 
 tail-watch SHALL log at info `notification silenced` with the target, event type and
 `ends_at` for each withheld event, and `silence ended` with the target and `paged`, whether a
-page was sent, when a silence that withheld an event ends. A silence that withheld nothing logs
+notification was queued, when a silence that withheld an event ends. A silence that withheld nothing logs
 no `silence ended`.
 
 #### Scenario: Held page released

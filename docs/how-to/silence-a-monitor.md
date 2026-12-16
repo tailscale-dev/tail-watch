@@ -84,7 +84,9 @@ When the silence ends, by time or by **End silence**, a monitor that is still
 silence ended. `since` stays the original down time. The page is not marked
 late, even when the silence was longer than the sink's `max_age`. A monitor
 that was already paged, and is still down at the same severity, is not paged
-again. `UP` and `SUPPRESSED` send nothing.
+again. A monitor that is still flapping gets one `target.flapping` instead of
+a down, and pages later only if it settles `DOWN`. `UP` and `SUPPRESSED` send
+nothing.
 
 `DELETE` sends that page within one reconcile tick, about a second, when the
 monitor is still down.

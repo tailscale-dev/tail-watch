@@ -535,6 +535,126 @@ func TestSuppressedSilenceEndSendsNothing(t *testing.T) {
 	}
 }
 
+// midFlapSnapshot is the view the alerter paints while a target is flapping
+// after a down: emitted state stays DOWN, with that down's check, since and
+// DownSince.
+func midFlapSnapshot(down Transition, seq uint64) alertSnapshot {
+	return alertSnapshot{
+		Sequence: seq, Name: down.Target.Name, State: StateDown, Flapping: true,
+		Check: down.Check, Layer: down.Layer, Err: down.Err,
+		Since: down.Since, At: down.At, Failures: down.Failures,
+		Path: down.Path, DownSince: down.DownSince, Removed: false, Dirty: false,
+		Target: down.Target,
+	}
+}
+
+func startFlapSilence(t *testing.T) (*silenceEnv, Transition) {
+	t.Helper()
+	e := startSilenced(t, 0)
+	start := e.h.clock.Now()
+	e.silenceUntil(t, start.Add(2*time.Hour))
+	down := downTransition(1, start)
+	e.h.n.ObserveTransition(down)
+	waitSilenced(t, e.h, EventDown)
+	flap := downTransition(2, start)
+	flap.Flapping = true
+	flap.To = StateDown
+	e.h.n.ObserveTransition(flap)
+	waitSilenced(t, e.h, EventFlapping)
+	waitAck(t, e.h.alert, flap.Target.Name, flap.Sequence)
+	return e, down
+}
+
+func endSilence(t *testing.T, e *silenceEnv) {
+	t.Helper()
+	if _, err := e.store.remove("nyc-nas"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSilenceEndWhileFlappingSendsFlapping(t *testing.T) {
+	t.Parallel()
+	e, down := startFlapSilence(t)
+	setCleanSnapshot(t, e.h.alert, midFlapSnapshot(down, 2))
+	endSilence(t, e)
+	at := e.h.clock.Now().Add(reconcileInterval)
+	e.tickTo(t, at, 8)
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 1 || got[0].Type != EventFlapping || got[0].Severity != SeverityWarn {
+		t.Fatalf("flap release %+v", got)
+	}
+	if len(e.h.n.openIncidents()) != 0 {
+		t.Fatalf("incidents %d", len(e.h.n.openIncidents()))
+	}
+	if got[0].Since == nil || !got[0].Since.Time().Equal(down.Since) || !got[0].Time.Time().Equal(at) {
+		t.Fatalf("flap time %s since %v", got[0].Time.Time(), got[0].Since)
+	}
+	if !strings.Contains(e.logs.String(), `"paged":true`) {
+		t.Fatalf("release log:\n%s", e.logs.String())
+	}
+	up := upTransition(3, e.h.clock.Now())
+	e.h.n.ObserveTransition(up)
+	e.h.alert.setSnapshot(alertSnapshot{
+		Sequence: up.Sequence, Name: up.Target.Name, State: StateUp, Flapping: false,
+		Check: up.Check, Layer: up.Layer, Err: up.Err, Since: up.Since, At: up.At,
+		Failures: up.Failures, Path: up.Path, DownSince: up.DownSince, Removed: false, Dirty: true,
+		Target: up.Target,
+	})
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+	if later := deliveredEvents(t, e.sink); len(later) != 1 || later[0].Type != EventFlapping {
+		t.Fatalf("after settle %+v", later)
+	}
+	if len(e.h.n.openIncidents()) != 0 {
+		t.Fatalf("incident after settle: %+v", e.h.n.openIncidents())
+	}
+}
+
+func TestSilenceEndWhileFlappingThenSettlesDown(t *testing.T) {
+	t.Parallel()
+	e, down := startFlapSilence(t)
+	setCleanSnapshot(t, e.h.alert, midFlapSnapshot(down, 2))
+	endSilence(t, e)
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 8)
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	settled := midFlapSnapshot(down, 3)
+	settled.Flapping = false
+	settled.At = e.h.clock.Now()
+	e.h.alert.setSnapshot(settled)
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+	eventually(t, func() bool { return e.sink.callCount() == 2 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 2 || got[0].Type != EventFlapping || got[1].Type != EventDown {
+		t.Fatalf("settle down %+v", got)
+	}
+	if len(e.h.n.openIncidents()) != 1 {
+		t.Fatalf("incidents %d", len(e.h.n.openIncidents()))
+	}
+}
+
+func TestSilenceEndDirtyFlapSendsOneFlapping(t *testing.T) {
+	t.Parallel()
+	e, down := startFlapSilence(t)
+	e.h.alert.setSnapshot(midFlapSnapshot(down, 2))
+	endSilence(t, e)
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 8)
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 1 || got[0].Type != EventFlapping {
+		t.Fatalf("dirty flap release %+v", got)
+	}
+	if len(e.h.n.openIncidents()) != 0 {
+		t.Fatalf("incidents %d", len(e.h.n.openIncidents()))
+	}
+	e.h.alert.mu.Lock()
+	dirty := e.h.alert.dirty[down.Target.Name]
+	e.h.alert.mu.Unlock()
+	if dirty {
+		t.Fatal("flapping snapshot still dirty")
+	}
+}
+
 type restoreProbe struct {
 	n int
 }

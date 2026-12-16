@@ -113,6 +113,13 @@ For each target to release, the notifier reads
 `Alerts.Snapshots()` (outside its mutex, as `reconcile` does) and, under its
 mutex, in `releaseSilencedLocked`:
 
+- for a snapshot that is still flapping, queues one `target.flapping` (warn),
+  whether or not an incident is open, and opens or escalates nothing. While
+  a target flaps the alerter paints its last non-flapping emitted state, so a
+  down withheld before the flap shows as `DOWN`; paging it would open a page
+  incident the target never earned outside the silence. The settle outcome
+  is left to the normal path: settling `DOWN` repaints a dirty snapshot that
+  `reconcile` opens as a down, settling `UP` sends nothing;
 - skips a target with no snapshot, a removed snapshot, or a state other than
   `DOWN` (an `UP` target recovered during the silence and gets nothing; a
   `SUPPRESSED` target is covered by its parent's page);
@@ -126,8 +133,8 @@ mutex, in `releaseSilencedLocked`:
 
 It does not go through `applyLocked`, whose sequence check would discard the
 already-acknowledged snapshot and whose `mapTransition` puts flapping first.
-It does apply the same bookkeeping only when the release opened or escalated
-an incident: it advances the reconciled sequence to the snapshot's and
+It does apply the same bookkeeping only when the release queued a
+notification (a down, an escalation or a flapping event): it advances the reconciled sequence to the snapshot's and
 acknowledges it, so older transitions still in the intake are stale and
 cannot close the released incident or page twice. A release that changes
 nothing must not advance that sequence, or a queued recovery of a pre-silence
