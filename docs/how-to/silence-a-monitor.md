@@ -63,7 +63,8 @@ curl -sS http://127.0.0.1:9109/api/v1/silences
 ```
 
 ```bash
-curl -sS -X DELETE http://127.0.0.1:9109/api/v1/silences/nyc-router
+curl -sS -X DELETE http://127.0.0.1:9109/api/v1/silences/nyc-router \
+  -H 'Content-Type: application/json'
 ```
 
 The stored silence has `target`, `reason`, `created_by`, `created_at` and

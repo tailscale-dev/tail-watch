@@ -289,15 +289,184 @@ func TestSilenceDeleteReleasesWithinOneTick(t *testing.T) {
 	e := startSilenced(t, 0)
 	start := e.h.clock.Now()
 	e.silenceUntil(t, start.Add(2*time.Hour))
-	e.tickWhileSilenced(t, namedSnap("nyc-nas", 1, StateDown, start, start))
+	e.h.n.ObserveTransition(downTransition(1, start))
+	waitSilenced(t, e.h, EventDown)
 	if _, err := e.store.remove("nyc-nas"); err != nil {
 		t.Fatal(err)
 	}
+	e.h.alert.setSnapshot(namedSnap("nyc-nas", 1, StateDown, start, start))
 	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 2)
 	eventually(t, func() bool { return e.sink.callCount() == 1 })
 	got := deliveredEvents(t, e.sink)
 	if len(got) != 1 || got[0].Type != EventDown {
 		t.Fatalf("delete release %+v", got)
+	}
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 3)
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 4)
+	if later := deliveredEvents(t, e.sink); len(later) != 1 {
+		t.Fatalf("later ticks %+v", later)
+	}
+	if n := strings.Count(e.logs.String(), "silence ended"); n != 1 {
+		t.Fatalf("silence ended logged %d times:\n%s", n, e.logs.String())
+	}
+}
+
+// setCleanSnapshot stores s without a dirty mark. Reconcile applies only
+// dirty snapshots, so a release has to record the sequence itself.
+func setCleanSnapshot(t *testing.T, f *fakeAlerts, s alertSnapshot) {
+	t.Helper()
+	f.setSnapshot(s)
+	f.mu.Lock()
+	f.dirty[s.Name] = false
+	f.mu.Unlock()
+}
+
+func TestSilenceReleaseSupersedesQueuedTransitions(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	start := e.h.clock.Now()
+	e.silenceUntil(t, start.Add(2*time.Hour))
+	e.h.n.ObserveTransition(downTransition(1, start))
+	waitSilenced(t, e.h, EventDown)
+	if _, err := e.store.remove("nyc-nas"); err != nil {
+		t.Fatal(err)
+	}
+	setCleanSnapshot(t, e.h.alert, namedSnap("nyc-nas", 4, StateDown, start, start))
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	waitAck(t, e.h.alert, "nyc-nas", 4)
+	e.h.n.ObserveTransition(upTransition(2, start))
+	e.h.n.ObserveTransition(downTransition(3, start))
+	barrier := upTransition(5, e.h.clock.Now())
+	barrier.Target.Name = "barrier"
+	e.h.n.ObserveTransition(barrier)
+	waitAck(t, e.h.alert, "barrier", 5)
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 1 || got[0].Type != EventDown {
+		t.Fatalf("events %+v", got)
+	}
+}
+
+func TestSilenceReleaseKeepsQueuedRecoveryOfOpenIncident(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.h.n.ObserveTransition(tieredTransition(t, 1, StateUp, warnTier, now))
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	warn := deliveredEvents(t, e.sink)[0]
+	e.silenceUntil(t, now.Add(time.Hour))
+	e.h.n.ObserveTransition(tieredTransition(t, 2, StateDown, pageTier, now))
+	waitSilenced(t, e.h, EventDown)
+	if _, err := e.store.remove(warn.Target.Name); err != nil {
+		t.Fatal(err)
+	}
+	next := tieredTransition(t, 4, StateDown, warnTier, now)
+	setCleanSnapshot(t, e.h.alert, alertSnapshot{
+		Sequence: next.Sequence, Name: next.Target.Name, State: StateDown, Flapping: false,
+		Check: next.Check, Layer: next.Layer, Err: next.Err, Since: next.Since, At: next.At,
+		Failures: next.Failures, Path: next.Path, DownSince: next.DownSince, Removed: false, Dirty: false,
+		Target: next.Target,
+	})
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+	e.h.n.ObserveTransition(upTransition(3, now))
+	e.h.n.ObserveTransition(tieredTransition(t, 4, StateDown, warnTier, now))
+	barrier := upTransition(5, e.h.clock.Now())
+	barrier.Target.Name = "barrier"
+	e.h.n.ObserveTransition(barrier)
+	waitAck(t, e.h.alert, "barrier", 5)
+	open := e.h.n.openIncidents()
+	if len(open) != 1 || open[0].ID == warn.ID {
+		t.Fatalf("open %+v", open)
+	}
+	eventually(t, func() bool { return e.sink.callCount() == 3 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 3 {
+		t.Fatalf("events %+v", got)
+	}
+	if got[0].Type != EventDown || got[0].ID != warn.ID || got[0].Severity != SeverityWarn {
+		t.Fatalf("original down %+v", got[0])
+	}
+	if got[1].Type != EventRecovered || got[1].DownEventID != warn.ID || got[1].Reason != "" {
+		t.Fatalf("recovery %+v", got[1])
+	}
+	if got[2].Type != EventDown || got[2].Severity != SeverityWarn || got[2].Check != warnTier || got[2].ID == warn.ID {
+		t.Fatalf("new down %+v", got[2])
+	}
+	if open[0].ID != got[2].ID || open[0].Down.Severity != SeverityWarn {
+		t.Fatalf("open %+v", open)
+	}
+}
+
+func TestSilenceReleaseLeavesUpSnapshotToQueue(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.h.n.ObserveTransition(tieredTransition(t, 1, StateUp, warnTier, now))
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	warn := deliveredEvents(t, e.sink)[0]
+	e.silenceUntil(t, now.Add(time.Hour))
+	e.h.n.ObserveTransition(tieredTransition(t, 2, StateDown, pageTier, now))
+	waitSilenced(t, e.h, EventDown)
+	if _, err := e.store.remove(warn.Target.Name); err != nil {
+		t.Fatal(err)
+	}
+	setCleanSnapshot(t, e.h.alert, namedSnap("nyc-nas", 3, StateUp, now, time.Time{}))
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
+	e.h.n.ObserveTransition(upTransition(3, now))
+	barrier := upTransition(5, e.h.clock.Now())
+	barrier.Target.Name = "barrier"
+	e.h.n.ObserveTransition(barrier)
+	waitAck(t, e.h.alert, "barrier", 5)
+	eventually(t, func() bool { return e.sink.callCount() == 2 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 2 || got[0].ID != warn.ID || got[0].Type != EventDown ||
+		got[1].Type != EventRecovered || got[1].DownEventID != warn.ID || got[1].Reason != "" {
+		t.Fatalf("events %+v", got)
+	}
+	if len(e.h.n.openIncidents()) != 0 {
+		t.Fatalf("open %+v", e.h.n.openIncidents())
+	}
+}
+
+func TestSilenceEndEscalatesWithheldPage(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.h.n.ObserveTransition(tieredTransition(t, 1, StateUp, warnTier, now))
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	warn := deliveredEvents(t, e.sink)[0]
+	e.silenceUntil(t, now.Add(time.Hour))
+	e.h.n.ObserveTransition(tieredTransition(t, 2, StateDown, pageTier, now))
+	waitSilenced(t, e.h, EventDown)
+	if e.sink.callCount() != 1 {
+		t.Fatalf("escalation was sent during the silence: %v", e.sink.eventTypes(t))
+	}
+	esc := tieredTransition(t, 4, StateDown, pageTier, now)
+	setCleanSnapshot(t, e.h.alert, alertSnapshot{
+		Sequence: esc.Sequence, Name: esc.Target.Name, State: StateDown, Flapping: false,
+		Check: esc.Check, Layer: esc.Layer, Err: esc.Err, Since: esc.Since, At: esc.At,
+		Failures: esc.Failures, Path: esc.Path, DownSince: esc.DownSince, Removed: false, Dirty: false,
+		Target: esc.Target,
+	})
+	if _, err := e.store.remove(esc.Target.Name); err != nil {
+		t.Fatal(err)
+	}
+	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 5)
+	eventually(t, func() bool { return e.sink.callCount() == 3 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 3 {
+		t.Fatalf("events %+v", got)
+	}
+	closed, pageDown := got[1], got[2]
+	if closed.Type != EventRecovered || closed.Reason != reasonEscalated || closed.DownEventID != warn.ID {
+		t.Fatalf("escalated close %+v", closed)
+	}
+	if pageDown.Type != EventDown || pageDown.Severity != SeverityPage || pageDown.Check != pageTier {
+		t.Fatalf("page down %+v", pageDown)
+	}
+	open := e.h.n.openIncidents()
+	if len(open) != 1 || open[0].ID != pageDown.ID || open[0].Down.Severity != SeverityPage {
+		t.Fatalf("open %+v", open)
 	}
 }
 
@@ -325,8 +494,8 @@ func TestSuppressedSilenceEndSendsNothing(t *testing.T) {
 	if e.sink.callCount() != 0 || len(e.h.n.openIncidents()) != 0 {
 		t.Fatalf("suppressed target was paged: %v", e.sink.eventTypes(t))
 	}
-	if !strings.Contains(e.logs.String(), `"paged":false`) {
-		t.Fatalf("log:\n%s", e.logs.String())
+	if strings.Contains(e.logs.String(), "silence ended") {
+		t.Fatalf("a silence that withheld nothing was released:\n%s", e.logs.String())
 	}
 }
 

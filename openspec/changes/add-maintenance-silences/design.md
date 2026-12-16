@@ -98,14 +98,18 @@ severity.
 ### D4. The end of a silence re-reads the alerter
 
 The notifier detects the end of a silence on its existing 1 s reconcile tick,
-not with a timer: it keeps the set of targets that were silenced at the
-previous tick and diffs it against the set silenced now. Expiry, `DELETE`
-and a replaced silence that ends sooner all go through this one path, the
-clock stays injected, and there is no `AfterFunc` callback to fight with
-`tstest.Clock.Advance`. A `POST` that replaces a silence keeps the target in
-the set, so an extension never releases anything.
+not with a timer. `withholdLocked` records each target it withheld an event
+for in a `withheld` set guarded by the notifier mutex; on each tick, every
+recorded target that is no longer silenced is released and removed from the
+set. Expiry, `DELETE` and a replaced silence that ends sooner all go through
+this one path, the clock stays injected, and there is no `AfterFunc` callback
+to fight with `tstest.Clock.Advance`. A `POST` that replaces a silence keeps
+the target silenced, so an extension never releases anything. Recording what
+was withheld, rather than diffing the silenced set between ticks, also
+releases a silence that started and ended between two ticks. A target that
+was silenced but had nothing withheld needs no release.
 
-For each target whose silence ended, the notifier reads
+For each target to release, the notifier reads
 `Alerts.Snapshots()` (outside its mutex, as `reconcile` does) and, under its
 mutex, in `releaseSilencedLocked`:
 
@@ -122,13 +126,24 @@ mutex, in `releaseSilencedLocked`:
 
 It does not go through `applyLocked`, whose sequence check would discard the
 already-acknowledged snapshot and whose `mapTransition` puts flapping first.
+It does apply the same bookkeeping only when the release opened or escalated
+an incident: it advances the reconciled sequence to the snapshot's and
+acknowledges it, so older transitions still in the intake are stale and
+cannot close the released incident or page twice. A release that changes
+nothing must not advance that sequence, or a queued recovery of a pre-silence
+incident would be stale. That bookkeeping applies only to a `DOWN` snapshot
+the release consumes. Advancing the sequence on an `UP` snapshot would make a
+recovery still in the intake stale, so an incident paged before the silence
+would never close; on a removed snapshot it would swallow the `reason: removed`
+close that `reconcile` performs.
 The event's `time` is the release time, so a silence longer than the sink's
 `max_age` does not expire the held page and it is not marked `late`. `since`
 stays the original down time, so the receiver sees how long the outage has
 lasted. A release logs `silence ended` at info with the target and whether a
-page was sent.
+page was sent; a target that had nothing withheld is not released and logs
+nothing.
 
-At startup the previous set is empty, so nothing is released on the first
+At startup the withheld set is empty, so nothing is released on the first
 tick: an outage under a silence that ended while the collector was stopped is
 detected fresh (D6).
 

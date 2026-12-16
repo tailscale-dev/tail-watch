@@ -135,18 +135,6 @@ func (s *silenceStore) activeCount(now time.Time) int {
 	return n
 }
 
-// silencedNames is the set of targets silenced at now. A nil store reports
-// none. It reads only the published map.
-func (s *silenceStore) silencedNames(now time.Time) map[string]struct{} {
-	out := map[string]struct{}{}
-	for name, sil := range s.snapshot() {
-		if now.Before(sil.EndsAt) {
-			out[name] = struct{}{}
-		}
-	}
-	return out
-}
-
 // set stores sil, replacing any active silence for its target. Expired
 // entries are dropped. The file is replaced before the new map is published;
 // a failed write leaves the previous map in place. replaced reports whether

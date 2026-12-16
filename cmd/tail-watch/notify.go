@@ -63,6 +63,9 @@ type notifier struct {
 	store      *stateStore
 	sinks      map[string]sink
 	reconciled map[string]uint64
+	// withheld names a target whose down, escalation or flap was dropped
+	// under a silence. A later tick releases it once that silence ends.
+	withheld   map[string]bool
 	wake       map[string]chan struct{}
 	persistBad bool
 
@@ -98,6 +101,7 @@ func newNotifier(cfg notifierConfig) (*notifier, error) {
 		store:      nil,
 		sinks:      map[string]sink{},
 		reconciled: map[string]uint64{},
+		withheld:   map[string]bool{},
 		wake:       map[string]chan struct{}{},
 		persistBad: false,
 		cancel:     nil,
@@ -184,8 +188,6 @@ func (n *notifier) Stop() {
 
 func (n *notifier) loop(ctx context.Context) {
 	defer n.wg.Done()
-	// silencedPrev is the set from the previous tick. Only this goroutine touches it.
-	var silencedPrev map[string]struct{}
 	tk, tick := n.clock.NewTicker(reconcileInterval)
 	defer tk.Stop()
 	for {
@@ -193,7 +195,7 @@ func (n *notifier) loop(ctx context.Context) {
 		case tr := <-n.intake:
 			n.handle(tr)
 		case <-tick:
-			silencedPrev = n.releaseSilences(silencedPrev)
+			n.releaseSilences()
 			n.reconcile()
 			n.retryPersist()
 		case <-ctx.Done():
@@ -286,8 +288,9 @@ func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 	return false
 }
 
-// withholdLocked drops a down, escalation or flap while name is silenced. The
-// book is unchanged. The caller has already recorded the sequence.
+// withholdLocked drops a down, escalation or flap while name is silenced and
+// records the target in withheld. The book is unchanged. The caller has
+// already recorded the sequence.
 func (n *notifier) withholdLocked(name string, kind mapKind) bool {
 	switch kind {
 	case mapDown, mapEscalate, mapFlapping:
@@ -300,6 +303,7 @@ func (n *notifier) withholdLocked(name string, kind mapKind) bool {
 	if !ok {
 		return false
 	}
+	n.withheld[name] = true
 	typ := EventDown
 	if kind == mapFlapping {
 		typ = EventFlapping
@@ -324,22 +328,33 @@ func (n *notifier) openDownLocked(tr Transition) bool {
 	return true
 }
 
-// releaseSilences pages targets whose silence ended since prev. cur is the
-// set silenced at this tick. Snapshots are read before the book lock. A
-// target that stays silenced, including one whose end was extended, is not
-// released. The first tick passes a nil prev and releases nothing.
-func (n *notifier) releaseSilences(prev map[string]struct{}) map[string]struct{} {
-	now := n.clock.Now()
-	cur := n.cfg.Silences.silencedNames(now)
-	ended := endedSilences(prev, cur)
-	if len(ended) == 0 {
-		return cur
+// releaseSilences pages every withheld target whose silence is no longer
+// active at clock.Now. Snapshots are read only when withheld is non-empty,
+// and never while n.mu is held. A silence that is still active, including
+// one whose end was extended, stays withheld. A target that was silenced but
+// withheld nothing is left alone.
+func (n *notifier) releaseSilences() {
+	n.mu.Lock()
+	if len(n.withheld) == 0 {
+		n.mu.Unlock()
+		return
 	}
+	n.mu.Unlock()
 	snaps := n.snapshotsByName()
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	now := n.clock.Now()
+	ended := make([]string, 0)
+	for name := range n.withheld {
+		if _, silenced := n.cfg.Silences.active(name, now); silenced {
+			continue
+		}
+		ended = append(ended, name)
+	}
+	slices.Sort(ended)
 	changed := false
 	for _, name := range ended {
+		delete(n.withheld, name)
 		if n.releaseSilencedLocked(name, snaps[name], now) {
 			changed = true
 		}
@@ -348,18 +363,6 @@ func (n *notifier) releaseSilences(prev map[string]struct{}) map[string]struct{}
 		n.commitLocked()
 		n.wakeLocked()
 	}
-	return cur
-}
-
-func endedSilences(prev, cur map[string]struct{}) []string {
-	ended := make([]string, 0)
-	for name := range prev {
-		if _, ok := cur[name]; !ok {
-			ended = append(ended, name)
-		}
-	}
-	slices.Sort(ended)
-	return ended
 }
 
 func (n *notifier) snapshotsByName() map[string]alertSnapshot {
@@ -374,8 +377,12 @@ func (n *notifier) snapshotsByName() map[string]alertSnapshot {
 }
 
 // releaseSilencedLocked opens or escalates name from its latest snapshot.
-// A missing, removed or non-DOWN target sends nothing. The event time is now,
-// so a long silence does not expire or mark the page late.
+// The snapshot's sequence is recorded and acknowledged only when that open
+// or escalation changed the book, so older queued transitions cannot close
+// the released incident or page twice. A release that changes nothing leaves
+// the sequence alone, as does a missing, removed or non-DOWN snapshot, so a
+// queued transition still applies. The event time is now, so a long silence
+// does not expire or mark the page late.
 func (n *notifier) releaseSilencedLocked(name string, s alertSnapshot, now time.Time) bool {
 	page := false
 	if s.Name == name && !s.Removed && s.State == StateDown {
@@ -386,6 +393,12 @@ func (n *notifier) releaseSilencedLocked(name string, s alertSnapshot, now time.
 			page = n.openDownLocked(tr)
 		} else {
 			page = n.escalateLocked(inc, tr)
+		}
+	}
+	if page {
+		n.reconciled[name] = max(n.reconciled[name], s.Sequence)
+		if n.cfg.Alerts != nil {
+			defer n.cfg.Alerts.Acknowledge(name, s.Sequence)
 		}
 	}
 	n.log.Info("silence ended", "target", name, "paged", page)

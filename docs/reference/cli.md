@@ -209,11 +209,11 @@ when nothing is silenced, sorted by target. `POST` answers `201` when it
 creates a silence and `200` when it replaces the target's active one.
 `DELETE /api/v1/silences/{name}` answers `204`. A delete with no active
 silence answers `404`. Invalid JSON, an unknown field, or a body over 64 KiB
-is `400`. A `POST` that is not JSON is `415`. A foreign `Origin`, or a role
-the caller does not have, is `403`. A field error is `422` with an `errors`
-list, one `field: message` per field. If `silences.json` cannot be written
-the response is `500` and the silence is unchanged. All three are `404` when
-the UI is off.
+is `400`. A `POST` or `DELETE` without `Content-Type: application/json` is
+`415`. A foreign `Origin`, or a role the caller does not have, is `403`. A
+field error is `422` with an `errors` list, one `field: message` per field.
+If `silences.json` cannot be written the response is `500` and the silence is
+unchanged. All three are `404` when the UI is off.
 
 Write requests to `/api/v1/` must be `application/json` and must not carry an
 `Origin` for another host. Those checks run before the role check. A request

@@ -205,7 +205,7 @@ func TestSilenceStoreNil(t *testing.T) {
 	if got := store.list(now); got == nil || len(got) != 0 {
 		t.Fatalf("list %#v", got)
 	}
-	if store.activeCount(now) != 0 || len(store.silencedNames(now)) != 0 {
+	if store.activeCount(now) != 0 {
 		t.Fatal("nil store counted a silence")
 	}
 	if _, err := store.set(newSilence("web", "x", "", now, now.Add(time.Hour))); err == nil {

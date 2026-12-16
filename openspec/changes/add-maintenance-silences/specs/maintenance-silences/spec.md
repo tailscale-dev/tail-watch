@@ -277,9 +277,15 @@ events SHALL NOT count in `tailwatch_notify_dropped_total`.
 
 tail-watch SHALL log at info `notification silenced` with the target, event type and
 `ends_at` for each withheld event, and `silence ended` with the target and `paged`, whether a
-page was sent, when a silence ends.
+page was sent, when a silence that withheld an event ends. A silence that withheld nothing logs
+no `silence ended`.
 
 #### Scenario: Held page released
 
 - **WHEN** a DOWN target's silence expires
 - **THEN** a `silence ended` line names the target with `paged` true
+
+#### Scenario: Nothing withheld
+
+- **WHEN** a silence on a target that stayed `UP` expires
+- **THEN** no `silence ended` line is logged
