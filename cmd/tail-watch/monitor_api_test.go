@@ -801,6 +801,22 @@ func TestMonitorHTTPHeadersByRole(t *testing.T) {
 		}
 		assertHeaderRoleValues(t, body, secret)
 	})
+	t.Run("second lookup fails", func(t *testing.T) {
+		t.Parallel()
+		e := headerRoleEnv(t, `{"role":"editor"}`)
+		e.mgr.authorize = func(_ *http.Request, need role) error {
+			if need == roleViewer {
+				return nil
+			}
+			return errNoIdentity
+		}
+		body := listHeaderRole(t, e)
+		if strings.Contains(body, secret) {
+			t.Fatalf("second lookup list %s", body)
+		}
+		assertHeaderRoleValues(t, body, "[redacted]")
+		assertStoredHeaderValue(t, e, secret)
+	})
 	t.Run("authorization off", func(t *testing.T) {
 		t.Parallel()
 		e := headerRoleEnv(t, "")
