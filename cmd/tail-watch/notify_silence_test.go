@@ -651,6 +651,12 @@ func endSilence(t *testing.T, e *silenceEnv) {
 	}
 }
 
+func isWithheld(n *notifier, name string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.withheld[name]
+}
+
 func TestSilenceEndWhileFlappingSendsFlapping(t *testing.T) {
 	t.Parallel()
 	e, down := startFlapSilence(t)
@@ -748,6 +754,9 @@ func TestSilenceFlapAfterExpiryIsNotReleasedTwice(t *testing.T) {
 	flap.To = StateDown
 	e.h.n.ObserveTransition(flap)
 	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	if isWithheld(e.h.n, flap.Target.Name) {
+		t.Fatal("normal flap left the target withheld")
+	}
 	setCleanSnapshot(t, e.h.alert, midFlapSnapshot(flap, 2))
 	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 8)
 	e.tickTo(t, e.h.clock.Now().Add(reconcileInterval), 9)
@@ -758,6 +767,55 @@ func TestSilenceFlapAfterExpiryIsNotReleasedTwice(t *testing.T) {
 	}
 	if len(e.h.n.openIncidents()) != 0 {
 		t.Fatalf("incidents %d", len(e.h.n.openIncidents()))
+	}
+}
+
+func TestSilenceNormalDownAfterExpiryClearsWithheld(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.silenceUntil(t, now.Add(time.Hour))
+	down := downTransition(1, now)
+	e.h.n.ObserveTransition(down)
+	waitSilenced(t, e.h, EventDown)
+	endSilence(t, e)
+	e.h.n.ObserveTransition(upTransition(2, now))
+	e.h.n.ObserveTransition(downTransition(3, now))
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 1 || got[0].Type != EventDown {
+		t.Fatalf("events %+v", got)
+	}
+	if isWithheld(e.h.n, down.Target.Name) {
+		t.Fatal("normal down left the target withheld")
+	}
+}
+
+func TestSilenceNormalEscalationAfterExpiryClearsWithheld(t *testing.T) {
+	t.Parallel()
+	e := startSilenced(t, 0)
+	now := e.h.clock.Now()
+	e.h.n.ObserveTransition(tieredTransition(t, 1, StateUp, warnTier, now))
+	eventually(t, func() bool { return e.sink.callCount() == 1 })
+	warn := deliveredEvents(t, e.sink)[0]
+	e.silenceUntil(t, now.Add(time.Hour))
+	e.h.n.ObserveTransition(tieredTransition(t, 2, StateDown, pageTier, now))
+	waitSilenced(t, e.h, EventDown)
+	endSilence(t, e)
+	e.h.n.ObserveTransition(tieredTransition(t, 3, StateDown, pageTier, now))
+	eventually(t, func() bool { return e.sink.callCount() == 3 })
+	got := deliveredEvents(t, e.sink)
+	if len(got) != 3 {
+		t.Fatalf("events %+v", got)
+	}
+	if got[1].Type != EventRecovered || got[1].Reason != reasonEscalated || got[1].DownEventID != warn.ID {
+		t.Fatalf("escalated recovery %+v", got[1])
+	}
+	if got[2].Type != EventDown || got[2].Severity != SeverityPage || got[2].Check != pageTier {
+		t.Fatalf("page down %+v", got[2])
+	}
+	if isWithheld(e.h.n, warn.Target.Name) {
+		t.Fatal("normal escalation left the target withheld")
 	}
 }
 
