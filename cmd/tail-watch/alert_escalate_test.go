@@ -123,6 +123,30 @@ func TestEscalationWhileCollectorImpaired(t *testing.T) {
 	}
 }
 
+func TestLocalEscalationWhileCollectorImpaired(t *testing.T) {
+	t.Parallel()
+	target := alertTarget("disk", warnTier)
+	target.Network = NetworkLocal
+	al, _, tr := testAlerter(t, []*Target{target}, nil)
+	pass(al, target)
+	failTier(al, target, warnTier, layerService, 3)
+	got := tr.wait(t, 1)
+	if got[0].To != StateDown || got[0].Check != warnTier || downSeverity(got[0], nil) != SeverityWarn {
+		t.Fatalf("trip %+v severity %s", got[0], downSeverity(got[0], nil))
+	}
+	al.SetCollectorImpaired(true)
+	failRefused(al, target, 3)
+	got = tr.wait(t, 2)
+	if len(got) != 2 {
+		t.Fatalf("transitions = %d, want 2", len(got))
+	}
+	esc := got[1]
+	if esc.From != StateDown || esc.To != StateDown || esc.Check != warnTier ||
+		downSeverity(esc, nil) != SeverityPage {
+		t.Fatalf("escalation %+v severity %s", esc, downSeverity(esc, nil))
+	}
+}
+
 func TestInFlightFailureAfterImpairment(t *testing.T) {
 	t.Parallel()
 	target := alertTarget("web", warnTier)
