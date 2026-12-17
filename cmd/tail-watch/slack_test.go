@@ -75,6 +75,7 @@ func TestSlackGolden(t *testing.T) {
 		Implicit:         true,
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		Interval:         0,
 		Timeout:          0,
 		FailThreshold:    0,

@@ -13,7 +13,7 @@ added and removed when the target is removed. Labels on every series:
 | Label | Value |
 | --- | --- |
 | `name` | `<target>/<check>`, such as `nyc-nas/tcp:445`. |
-| `class` | Check kind: `icmp`, `tcp`, `http`, `tsping`, `tls`, or `key-expiry`. |
+| `class` | Check kind: `icmp`, `tcp`, `http`, `tsping`, `tls`, `key-expiry`, or `dns`. |
 | `target` | Target name. |
 | `check` | Check string as configured, such as `tcp:445`. |
 | `site` | Target `site`, empty when unset. |
@@ -74,6 +74,21 @@ Drop reasons:
 | `restart` | The event sat in a `memory` queue when the collector restarted. |
 
 See [Incidents and queues](../explanation/incidents-and-queues.md).
+
+## Silence series
+
+`tailwatch_silences_active` is registered when the UI is on. Its value is the
+number of silences still inside their window at scrape time.
+`tailwatch_notify_silenced_total` is registered with the other notification
+series, when a sink is configured. It has no `sink` label, and a withheld
+event is not counted in `tailwatch_notify_dropped_total`.
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `tailwatch_silences_active` | gauge | | Active maintenance silences. |
+| `tailwatch_notify_silenced_total` | counter | `type` | Notifications withheld because the target was silenced. `type` is `target.down` for a down or an escalation that would have been sent, or `target.flapping`. |
+
+See [Silence a monitor](../how-to/silence-a-monitor.md).
 
 ## Heartbeat series
 

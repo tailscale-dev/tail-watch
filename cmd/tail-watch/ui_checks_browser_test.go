@@ -911,3 +911,292 @@ func TestUIBrowserKeyExpiryNonTailscaleIPRejected(t *testing.T) {
 		t.Errorf("row error = %q, want non-Tailscale IP", msg)
 	}
 }
+
+func TestUIBrowserHTTPStatusAndMethod(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	probe := probeOK
+	stubProbe(t, page, &probe)
+	startAdd(t, page, "web", "10.20.0.50")
+	i := addCheck(t, page, "http")
+	choose(t, checkRowLoc(page, i).Locator(".check-scheme"), "https")
+	fillRow(t, page, i, "path", "/admin")
+	fillRow(t, page, i, "status", "302,401")
+	choose(t, checkRowLoc(page, i).Locator(".check-method"), "HEAD")
+	save(t, page)
+	wantSaved(t, page, "web", "http:status=302,401 method=HEAD https://10.20.0.50/admin")
+}
+
+func TestUIBrowserHTTPEditRoundTrip(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	probe := probeOK
+	stubProbe(t, page, &probe)
+	startAdd(t, page, "web", "10.20.0.50")
+	i := addCheck(t, page, "http")
+	ph, phErr := checkRowLoc(page, i).Locator(".check-status").GetAttribute("placeholder")
+	if phErr != nil || ph != "2xx,302" {
+		t.Errorf("status placeholder = %q (%v)", ph, phErr)
+	}
+	hint, hintErr := page.Locator(`[data-field="checks"] > .hint`).TextContent()
+	if hintErr != nil || !strings.Contains(hint, "accept any status from 200 through 399") {
+		t.Errorf("checks hint = %q (%v)", hint, hintErr)
+	}
+	choose(t, checkRowLoc(page, i).Locator(".check-scheme"), "https")
+	fillRow(t, page, i, "path", "/admin")
+	fillRow(t, page, i, "status", "401")
+	choose(t, checkRowLoc(page, i).Locator(".check-method"), "HEAD")
+	save(t, page)
+	want := "http:status=401 method=HEAD https://10.20.0.50/admin"
+	wantSaved(t, page, "web", want)
+
+	if err := page.Locator(`button[aria-label="Edit web"]`).Click(); err != nil {
+		t.Fatal(err)
+	}
+	row := checkRowLoc(page, 0)
+	if status, _ := row.Locator(".check-status").InputValue(); status != "401" {
+		t.Errorf("status = %q", status)
+	}
+	if method, _ := row.Locator(".check-method").InputValue(); method != "HEAD" {
+		t.Errorf("method = %q", method)
+	}
+	if scheme, _ := row.Locator(".check-scheme").InputValue(); scheme != "https" {
+		t.Errorf("scheme = %q", scheme)
+	}
+	if path, _ := row.Locator(".check-path").InputValue(); path != "/admin" {
+		t.Errorf("path = %q", path)
+	}
+	save(t, page)
+	wantSaved(t, page, "web", want)
+}
+
+func TestUIBrowserHTTPHeadersRoundTrip(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	probe := probeOK
+	stubProbe(t, page, &probe)
+	startAdd(t, page, "web", "10.20.0.50")
+	addCheck(t, page, "http")
+	fill(t, page, "#f-http_headers", "X-Tail-Watch-Probe: demo\nAccept: text/html")
+	save(t, page)
+	wantSaved(t, page, "web", "http:http://10.20.0.50/")
+
+	raw, err := page.Evaluate(`fetch("/api/v1/targets").then((r) => r.text())`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []struct {
+		Name        string            `json:"name"`
+		HTTPHeaders map[string]string `json:"http_headers"`
+	}
+	if err = json.Unmarshal([]byte(raw.(string)), &list); err != nil {
+		t.Fatal(err)
+	}
+	var headers map[string]string
+	for _, m := range list {
+		if m.Name == "web" {
+			headers = m.HTTPHeaders
+		}
+	}
+	if headers["Accept"] != "text/html" || headers["X-Tail-Watch-Probe"] != "demo" {
+		t.Fatalf("headers %v", headers)
+	}
+
+	if err = page.Locator(`button[aria-label="Edit web"]`).Click(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := page.Locator("#f-http_headers").InputValue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "Accept: text/html\nX-Tail-Watch-Probe: demo" {
+		t.Errorf("textarea = %q", got)
+	}
+}
+
+func TestUIBrowserHTTPHeadWithText(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	startAdd(t, page, "web", "10.20.0.50")
+	i := addCheck(t, page, "http")
+	choose(t, checkRowLoc(page, i).Locator(".check-method"), "HEAD")
+	fillRow(t, page, i, "text", "ok")
+	save(t, page)
+	row := checkRowLoc(page, i)
+	if err := row.Locator(".check-error").WaitFor(); err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := row.Locator(".check-error").TextContent()
+	if !strings.Contains(msg, "body text cannot be used with HEAD") {
+		t.Errorf("row error = %q", msg)
+	}
+	if got := savedChecks(t, page, "web"); got != nil {
+		t.Fatalf("saved %v", got)
+	}
+}
+
+func TestUIBrowserMalformedHTTPHeaderSendsNothing(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	startAdd(t, page, "web", "10.20.0.50")
+	addCheck(t, page, "http")
+	fill(t, page, "#f-http_headers", "Not a header")
+	writes := recordTargetWrites(page)
+	var probes atomic.Int32
+	page.OnRequest(func(r playwright.Request) {
+		if r.Method() != http.MethodGet && strings.HasSuffix(r.URL(), "/api/v1/probe") {
+			probes.Add(1)
+		}
+	})
+	save(t, page)
+	loc := page.Locator(`.field[data-field="http_headers"] > .error`)
+	if err := loc.WaitFor(); err != nil {
+		t.Fatal(err)
+	}
+	if msg, _ := loc.TextContent(); !strings.Contains(msg, "line 1") {
+		t.Errorf("field error = %q", msg)
+	}
+	if n := writes.Load(); n != 0 {
+		t.Errorf("%d target writes", n)
+	}
+	if n := probes.Load(); n != 0 {
+		t.Errorf("%d probe requests", n)
+	}
+	if got := savedChecks(t, page, "web"); got != nil {
+		t.Fatalf("saved %v", got)
+	}
+}
+
+func TestUIBrowserHTTPHeaderRejectedByServer(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	startAdd(t, page, "web", "10.20.0.50")
+	addCheck(t, page, "http")
+	fill(t, page, "#f-http_headers", "Authorization: Bearer abc")
+	writes := recordTargetWrites(page)
+	save(t, page)
+	loc := page.Locator(`.field[data-field="http_headers"] > .error`)
+	if err := loc.WaitFor(); err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := loc.TextContent()
+	if !strings.Contains(msg, "Authorization") || strings.Contains(msg, "Bearer abc") {
+		t.Errorf("field error = %q", msg)
+	}
+	if n := writes.Load(); n != 0 {
+		t.Errorf("%d target writes", n)
+	}
+	if got := savedChecks(t, page, "web"); got != nil {
+		t.Fatalf("saved %v", got)
+	}
+}
+
+func TestUIBrowserDNSRows(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	probe := probeOK
+	stubProbe(t, page, &probe)
+	startAdd(t, page, "nyc-dns", "10.20.0.53")
+
+	plain := addCheck(t, page, "dns")
+	fillRow(t, page, plain, "name", "nas.corp.example")
+
+	typed := addCheck(t, page, "dns")
+	fillRow(t, page, typed, "name", "nas.corp.example")
+	fillRow(t, page, typed, "expect", "10.20.0.50")
+
+	aaaa := addCheck(t, page, "dns")
+	fillRow(t, page, aaaa, "name", "nas.corp.example")
+	choose(t, checkRowLoc(page, aaaa).Locator(".check-rrtype"), "AAAA")
+
+	save(t, page)
+	wantSaved(
+		t, page, "nyc-dns",
+		"dns:nas.corp.example",
+		"dns:nas.corp.example|A|10.20.0.50",
+		"dns:nas.corp.example|AAAA",
+	)
+}
+
+func TestUIBrowserDNSEditRoundTrip(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	probe := probeOK
+	stubProbe(t, page, &probe)
+	startAdd(t, page, "nyc-dns", "10.20.0.53")
+	i := addCheck(t, page, "dns")
+	fillRow(t, page, i, "name", "nas.corp.example")
+	choose(t, checkRowLoc(page, i).Locator(".check-rrtype"), "AAAA")
+	fillRow(t, page, i, "expect", "fd00::50")
+	save(t, page)
+	wantSaved(t, page, "nyc-dns", "dns:nas.corp.example|AAAA|fd00::50")
+
+	if err := page.Locator(`button[aria-label="Edit nyc-dns"]`).Click(); err != nil {
+		t.Fatal(err)
+	}
+	row := checkRowLoc(page, 0)
+	if typ, _ := row.Locator(".check-type").InputValue(); typ != "dns" {
+		t.Fatalf("type = %q, want dns", typ)
+	}
+	if name, _ := row.Locator(".check-name").InputValue(); name != "nas.corp.example" {
+		t.Errorf("name = %q", name)
+	}
+	if rr, _ := row.Locator(".check-rrtype").InputValue(); rr != "AAAA" {
+		t.Errorf("type = %q, want AAAA", rr)
+	}
+	if expect, _ := row.Locator(".check-expect").InputValue(); expect != "fd00::50" {
+		t.Errorf("expect = %q", expect)
+	}
+	save(t, page)
+	eventually(t, func() bool {
+		return slices.Equal(savedChecks(t, page, "nyc-dns"), []string{"dns:nas.corp.example|AAAA|fd00::50"})
+	})
+}
+
+func TestUIBrowserDNSCustomRows(t *testing.T) {
+	t.Parallel()
+	page := uiPage(t, uiPeers())
+	probe := probeOK
+	stubProbe(t, page, &probe)
+	raw, err := page.Evaluate(`async () => {
+		const res = await fetch("/api/v1/targets", {
+			method: "POST",
+			headers: {"Content-Type": "application/json"},
+			body: JSON.stringify({
+				name: "nyc-dns",
+				addr: "10.20.0.53",
+				checks: ["dns:nas.corp.example|aaaa", "dns:nas.corp.example|A"],
+				interval: "15s",
+				timeout: "3s",
+			}),
+		});
+		return res.status + " " + await res.text();
+	}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, _ := raw.(string)
+	if !strings.HasPrefix(status, "201") {
+		t.Fatalf("seed = %q", status)
+	}
+	if _, err = page.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if err = page.Locator(`button[aria-label="Edit nyc-dns"]`).Click(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"dns:nas.corp.example|aaaa", "dns:nas.corp.example|A"}
+	for i, text := range want {
+		row := checkRowLoc(page, i)
+		if typ, _ := row.Locator(".check-type").InputValue(); typ != "custom" {
+			t.Fatalf("row %d type = %q, want custom", i, typ)
+		}
+		if got, _ := row.Locator(".check-raw").InputValue(); got != text {
+			t.Errorf("row %d custom text = %q", i, got)
+		}
+	}
+	save(t, page)
+	eventually(t, func() bool {
+		return slices.Equal(savedChecks(t, page, "nyc-dns"), want)
+	})
+}

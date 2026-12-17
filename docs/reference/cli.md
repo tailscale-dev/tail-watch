@@ -181,6 +181,8 @@ Served on the listen address by the collector, not under `--once`.
 | `/api/v1/routes` | Monitor API: `GET` every route from the config file and the UI, `POST` create a UI route. See [Read routes and sinks](../how-to/monitor-ui.md#read-routes-and-sinks). |
 | `/api/v1/routes/{name}` | Monitor API: `PUT` replace, `DELETE` remove a UI route. See [Change a route](../how-to/monitor-ui.md#change-a-route). |
 | `/api/v1/sinks` | Monitor API: `GET` the configured sinks without their secrets. |
+| `/api/v1/silences` | Monitor API: `GET` the active silences, `POST` create or replace one. See [Silence a monitor](../how-to/silence-a-monitor.md). |
+| `/api/v1/silences/{name}` | Monitor API: `DELETE` end that monitor's silence. |
 | `/api/v1/route-preview` | Monitor API: `POST` a monitor definition and get the sinks each event type would reach, without saving it. See [Preview where an event would go](../how-to/monitor-ui.md#preview-where-an-event-would-go). |
 
 `POST /api/v1/probe` takes the same body as `POST /api/v1/targets`. An invalid
@@ -197,15 +199,32 @@ carries `name` (MagicDNS short name, else host name), `dns_name`,
 `seeded` is `false`, with an empty list, until the first status arrives from
 `tailscaled` and whenever the connection to it is down.
 
+`POST /api/v1/silences` takes `target`, `reason`, and exactly one of
+`duration` (a Go duration) and `ends_at` (RFC 3339). The end must be after now
+and at most 24 hours ahead. The reason is trimmed, 1 to 200 characters, and
+must not contain a control character. `created_by` is not a request field.
+The response, and each `GET /api/v1/silences` entry, has `target`, `reason`,
+`created_by`, `created_at` and `ends_at`. `GET` returns a JSON array, `[]`
+when nothing is silenced, sorted by target. `POST` answers `201` when it
+creates a silence and `200` when it replaces the target's active one.
+`DELETE /api/v1/silences/{name}` answers `204`. A delete with no active
+silence answers `404`. Invalid JSON, an unknown field, or a body over 64 KiB
+is `400`. A `POST` or `DELETE` without `Content-Type: application/json` is
+`415`. A foreign `Origin`, or a role the caller does not have, is `403`. A
+field error is `422` with an `errors` list, one `field: message` per field.
+If `silences.json` cannot be written the response is `500` and the silence is
+unchanged. All three are `404` when the UI is off.
+
 Write requests to `/api/v1/` must be `application/json` and must not carry an
 `Origin` for another host. Those checks run before the role check. A request
 that fails them is `415` or `403` and changes nothing.
 
 With `collector.authorization` unset, every request that reaches the listener
-is permitted. With it set, `GET /api/v1/targets`, `/peers`, `/routes` and
-`/sinks` need `viewer`. `POST`, `PUT` and `DELETE` on targets and routes,
-`POST /api/v1/validate`, `POST /api/v1/probe` and `POST /api/v1/route-preview`
-need `editor`. A missing role is `403` with an `errors` list that names the
+is permitted. With it set, `GET /api/v1/targets`, `/peers`, `/routes`,
+`/sinks` and `/silences` need `viewer`. `POST`, `PUT` and `DELETE` on targets
+and routes, `POST` and `DELETE` on silences, `POST /api/v1/validate`,
+`POST /api/v1/probe` and `POST /api/v1/route-preview` need `editor`. A missing
+role is `403` with an `errors` list that names the
 role or says that no role was granted, and nothing changes. `GET /api/v1/me`
 does not need a role. `/metrics`, `/healthz`, `/` and `/ui/` are not checked.
 

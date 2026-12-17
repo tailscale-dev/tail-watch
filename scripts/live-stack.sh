@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Bring up (or tear down) the tailnet side of the live notification test: the
-# collector's tailscale node, one fixture node per check, a TLS endpoint with a
-# self-signed certificate, and a local webhook receiver. `up` also writes a demo
-# config that uses every check kind, a route, the UI, a webhook sink and a
-# heartbeat; `collector` starts tail-watch on it. No scenario runs. See
+# collector's tailscale node, one fixture node per check, a TLS endpoint with
+# a self-signed certificate, a DNS responder on the LAN router, and a local
+# webhook receiver. `up` also writes a demo config that uses every check kind,
+# a route, the UI, a webhook sink and a heartbeat; `collector` starts
+# tail-watch on it. No scenario runs. See
 # docs/contributing/live-notification-test.md. Credentials come from the pulumi
 # env in TAIL_WATCH_PULUMI_ENV (default tailscale-phase-2/tailscale).
 #
@@ -30,7 +31,7 @@ PROJECT="${TAIL_WATCH_LIVE_PROJECT:-tail-watch-live-stack}"
 OUT="${TAIL_WATCH_LIVE_DIR:-${TMPDIR:-/tmp}/$PROJECT}"
 ENVNAME="${TAIL_WATCH_PULUMI_ENV:-tailscale-phase-2/tailscale}"
 FILES=(-f "$ROOT/examples/compose.yaml" -f "$ROOT/cmd/tail-watch/testdata/compose.live-notify.yaml")
-SERVICES=(fx-icmp fx-tsping fx-tcp fx-http lan-router fx-tls receiver)
+SERVICES=(fx-icmp fx-tsping fx-tcp fx-http lan-router fx-tls fx-dns receiver)
 TLS_DAYS="${TS_FX_TLS_DAYS:-10}"
 
 creds() {
@@ -61,6 +62,12 @@ stack_env() {
   if [ -z "${SETEC_BIN:-}" ] && [ -x "$OUT/bin/setec" ]; then
     export SETEC_BIN="$OUT/bin/setec"
   fi
+  if [ -z "${DNS_FIXTURE_BIN:-}" ] && [ -x "$OUT/bin/dns-fixture" ]; then
+    export DNS_FIXTURE_BIN="$OUT/bin/dns-fixture"
+  fi
+  if [ -z "${TS_FX_DNS_DIR:-}" ] && [ -f "$OUT/dns/zone.txt" ]; then
+    export TS_FX_DNS_DIR="$OUT/dns"
+  fi
 }
 
 # A fixture's Tailscale IPv4 address, waiting up to 60s for the node to get one.
@@ -77,6 +84,8 @@ fixture_ip() {
 
 # The fx-tls endpoint: nginx with a self-signed certificate that expires in
 # TLS_DAYS days, so the tls: windows in the demo config are easy to trip.
+# /admin is 302, /private is 401, and /needs-header is 200 only when
+# X-Tail-Watch-Probe is demo.
 write_tls_fixture() {
   local dir="$OUT/tls"
   mkdir -p "$dir"
@@ -95,20 +104,52 @@ http {
     ssl_certificate /etc/nginx/fixture/cert.pem;
     ssl_certificate_key /etc/nginx/fixture/key.pem;
     location / { return 200 "tail-watch-ok"; }
+    location = /admin { return 302 /login; }
+    location = /private { return 401 "auth required"; }
+    location = /needs-header {
+      if ($http_x_tail_watch_probe != "demo") { return 403; }
+      return 200 "header-ok";
+    }
   }
 }
 EOF_NGINX
   export TS_FX_TLS_DIR="$dir"
 }
 
+# MagicDNS name of a fixture, trailing dot removed.
+fixture_fqdn() {
+  compose exec --no-TTY "$1" tailscale status --json | python3 -c '
+import json,sys
+name=json.load(sys.stdin)["Self"]["DNSName"]
+print(name[:-1] if name.endswith(".") else name)
+'
+}
+
+# The DNS responder on :53 in lan-router's namespace. The zone file is re-read
+# on every query, so editing it changes the next answer.
+write_dns_fixture() {
+  mkdir -p "$OUT/dns" "$OUT/bin"
+  (
+    cd "$ROOT"
+    CGO_ENABLED=0 GOOS=linux go build -o "$OUT/bin/dns-fixture" ./cmd/tail-watch/testdata/dns-fixture
+  )
+  cat >"$OUT/dns/zone.txt" <<'EOF'
+nas.corp.test A 10.10.53.20
+nas.corp.test AAAA fd00:10:10:53::20
+EOF
+  export DNS_FIXTURE_BIN="$OUT/bin/dns-fixture" TS_FX_DNS_DIR="$OUT/dns"
+}
+
 # The demo config in cmd/tail-watch/testdata/live-stack-demo.yaml, with the
 # fixtures' addresses filled in. TestLiveStackDemoConfig loads the template.
 write_demo_config() {
-  local lan http tcp
+  local lan http tcp fqdn
   lan="$(fixture_ip lan-router)"
   http="$(fixture_ip fx-http)"
   tcp="$(fixture_ip fx-tcp)"
+  fqdn="$(fixture_fqdn lan-router)"
   sed -e "s/@LAN_IP@/$lan/g" -e "s/@HTTP_IP@/$http/g" -e "s/@TCP_IP@/$tcp/g" \
+    -e "s/@LAN_FQDN@/$fqdn/g" \
     "$ROOT/cmd/tail-watch/testdata/live-stack-demo.yaml" >"$TAIL_WATCH_CONFIG_FILE"
 }
 
@@ -163,6 +204,7 @@ up() {
   : >"$TAIL_WATCH_CONFIG_FILE"
   chmod 0644 "$TAIL_WATCH_CONFIG_FILE"
   write_tls_fixture
+  write_dns_fixture
   compose up --detach --wait --wait-timeout 120 tailscale "${services[@]}"
 
   local id
@@ -180,10 +222,11 @@ for d in json.load(sys.stdin)["devices"]:
 
   echo "tailnet nodes (project $PROJECT):"
   for s in tailscale "${services[@]}"; do
-    case "$s" in fx-tls | receiver | setec) continue ;; esac
+    case "$s" in fx-tls | fx-dns | receiver | setec) continue ;; esac
     printf '  %-10s %s\n' "$s" "$(fixture_ip "$s")"
   done
   echo "LAN target behind lan-router: 10.10.53.1"
+  echo "DNS fixture: nas.corp.test on 10.10.53.1 port 53; edit $OUT/dns/zone.txt (read again on each query)"
   echo "TLS endpoint: fx-http's address, port 8443 (self-signed, expires in $TLS_DAYS days)"
   write_demo_config
   if [ -n "${TAIL_WATCH_LIVE_SETEC:-}" ]; then

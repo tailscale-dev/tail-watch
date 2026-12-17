@@ -25,6 +25,7 @@ func TestTCPTimeoutNonAcceptingListener(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		Interval:         0,
 		Timeout:          0,
 		FailThreshold:    0,

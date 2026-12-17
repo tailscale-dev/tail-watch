@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	maxMonitorBody  = 64 << 10
-	contentTypeJSON = "application/json"
+	maxMonitorBody      = 64 << 10
+	contentTypeJSON     = "application/json"
+	redactedHeaderValue = "[redacted]"
 )
 
 const (
@@ -66,6 +67,8 @@ type monitorManager struct {
 	// published is the route snapshot readers load. When a notifier exists it
 	// is the notifier's pointer, so a route write is what the next down reads.
 	published *atomic.Pointer[routeTable]
+	// silences is the maintenance-window store. Reads use its published map.
+	silences *silenceStore
 
 	mu           sync.Mutex
 	yaml         []Target
@@ -81,12 +84,13 @@ type monitorManager struct {
 func newMonitorManager(cfg *Config, entries []dynamicTarget, reg targetRegistry, alerts snapshotSource,
 	log *slog.Logger,
 ) *monitorManager {
+	clock := tstime.StdClock{}
 	m := &monitorManager{
 		cfg:   cfg,
 		dir:   cfg.Collector.StateDir,
 		reg:   reg,
 		env:   nil,
-		clock: tstime.StdClock{},
+		clock: clock,
 
 		bindChecks: func(*Target) {},
 		alerts:     alerts,
@@ -99,6 +103,7 @@ func newMonitorManager(cfg *Config, entries []dynamicTarget, reg targetRegistry,
 
 		closeIncident: func(string) {},
 		published:     new(atomic.Pointer[routeTable]),
+		silences:      newSilenceStore(cfg.Collector.StateDir, clock, log),
 		mu:            sync.Mutex{},
 		yaml:          nil,
 		entries:       slices.Clone(entries),
@@ -141,6 +146,11 @@ type monitorView struct {
 	// Definition is the stored entry of a UI monitor, so an edit starts from
 	// what the operator typed rather than from resolved defaults.
 	Definition *dynamicTarget `json:"definition,omitempty"`
+	// Silence is the active maintenance window. It is omitted when the
+	// monitor is not silenced.
+	Silence *silence `json:"silence,omitempty"`
+
+	HTTPHeaders map[string]string `json:"http_headers,omitempty"`
 }
 
 func viewOf(t Target) monitorView {
@@ -155,9 +165,11 @@ func viewOf(t Target) monitorView {
 	return monitorView{
 		Name: t.Name, Addr: t.Addr, Site: t.Site, Severity: string(t.Severity), Route: t.Route, Parent: t.Parent,
 		InsecureTLS: t.InsecureTLS, Interval: t.Interval.String(), Timeout: t.Timeout.String(),
+		HTTPHeaders:   headerMap(t.HTTPHeaders),
 		FailThreshold: t.FailThreshold, RecoverThreshold: t.RecoverThreshold, FlapLimit: t.FlapLimit,
 		FlapWindow: t.FlapWindow.String(), Network: string(t.Network), Checks: checks,
 		Source: source, Readonly: !t.Dynamic, State: "", Dependents: nil, Definition: nil,
+		Silence: nil,
 	}
 }
 
@@ -217,6 +229,9 @@ func (m *monitorManager) list() []monitorView {
 		v.State = states[t.Name]
 		v.Dependents = m.dependents(t.Name)
 		v.Definition = m.definitionOf(t)
+		if sil, ok := m.silences.active(t.Name, m.clock.Now()); ok {
+			v.Silence = &sil
+		}
 		out[i] = v
 	}
 	return out
@@ -378,7 +393,16 @@ func (m *monitorManager) remove(name string) *apiError {
 	}
 	m.entries = next
 	delete(m.live, name)
+	m.dropSilence(name)
 	return nil
+}
+
+// dropSilence ends name's silence after the monitor itself is gone. A failed
+// rewrite is logged and does not fail the delete: the monitor is already stopped.
+func (m *monitorManager) dropSilence(name string) {
+	if _, err := m.silences.remove(name); err != nil {
+		m.log.Error("cannot remove silence for deleted monitor", "target", name, "err", err)
+	}
 }
 
 func (m *monitorManager) rollback() {
@@ -553,11 +577,39 @@ func (m *monitorManager) warnUnresolved(r *http.Request, err error) {
 	m.log.WarnContext(r.Context(), "ui caller unresolved", "remote", r.RemoteAddr, "err", err.Error())
 }
 
-func (m *monitorManager) handleList(w http.ResponseWriter, _ *http.Request) {
+func (m *monitorManager) handleList(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	views := m.list()
 	m.mu.Unlock()
+	if m.authorize(r, roleEditor) != nil {
+		redactHeaderValues(views)
+	}
 	writeJSON(w, http.StatusOK, views)
+}
+
+// redactHeaderValues hides header values on the views about to be written.
+// definitionOf copies the entry, but its header map still aliases the stored one.
+func redactHeaderValues(views []monitorView) {
+	for i := range views {
+		views[i].HTTPHeaders = redactedHeaderMap(views[i].HTTPHeaders)
+		if views[i].Definition == nil {
+			continue
+		}
+		def := *views[i].Definition
+		def.HTTPHeaders = redactedHeaderMap(views[i].Definition.HTTPHeaders)
+		views[i].Definition = &def
+	}
+}
+
+func redactedHeaderMap(headers map[string]string) map[string]string {
+	if len(headers) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(headers))
+	for name := range headers {
+		out[name] = redactedHeaderValue
+	}
+	return out
 }
 
 func (m *monitorManager) handleCreate(w http.ResponseWriter, r *http.Request) {

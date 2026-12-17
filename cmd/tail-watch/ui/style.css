@@ -143,6 +143,8 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-2) 55%, transparen
 .name { display: flex; flex-direction: column; }
 .name strong { white-space: nowrap; }
 .muted { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.silence-note { color: var(--muted); font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere; }
+#silence-dialog { width: min(420px, calc(100vw - 32px)); }
 .checks { display: flex; flex-wrap: wrap; gap: 4px; }
 .checks code {
   background: var(--surface-2);
@@ -259,7 +261,10 @@ input[readonly] { color: var(--muted); background: var(--surface-2); }
 .check-row.invalid { border-color: var(--down); }
 .check-row select, .check-row input { width: auto; }
 .check-row .check-type { min-width: 11em; }
-.check-row .check-port, .check-row .check-window { width: 6em; }
+.check-row .check-port, .check-row .check-window, .check-row .check-method,
+.check-row .check-rrtype { width: 6em; }
+.check-row .check-status { width: 8em; }
+.check-row .check-name, .check-row .check-expect { flex: 1 1 12em; }
 .check-row .check-path { flex: 1 1 10em; }
 .check-row .check-text, .check-row .check-raw { flex: 1 1 14em; }
 .check-row .check-remove { margin-left: auto; }
@@ -321,7 +326,8 @@ details .grid { margin-top: 10px; }
   }
   td::before { content: attr(data-label); color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; padding-top: 2px; }
   td > .badge { justify-self: start; }
-  td.row-actions { display: flex; justify-content: flex-end; padding-top: 8px; }
+  td.row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; padding-top: 8px; }
+  td.row-actions button + button { margin-left: 0; }
   td.row-actions::before { content: none; }
   td.row-actions:empty { display: none; }
   .checks code { max-width: 100%; }

@@ -67,7 +67,7 @@ func (d targetDef) implicitTarget() *Target {
 	return &Target{
 		Dynamic: false,
 		Name:    d.Name, Addr: d.Addr, Site: d.Site, Parent: d.Parent, Severity: d.Severity,
-		InsecureTLS: false, Interval: base.Interval, Timeout: base.Timeout,
+		InsecureTLS: false, HTTPHeaders: nil, Interval: base.Interval, Timeout: base.Timeout,
 		FailThreshold: base.FailThreshold, RecoverThreshold: base.RecoverThreshold,
 		FlapLimit: base.FlapLimit, FlapWindow: base.FlapWindow, Network: NetworkTailnet,
 		Checks:   []check{tspingCheck{resolver: nil}},

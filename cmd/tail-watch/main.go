@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -56,6 +57,8 @@ type app struct {
 	dynamic []dynamicTarget
 	// uiRoutes holds the entries read from routes.json when the UI is on.
 	uiRoutes []dynamicRoute
+	// silences holds the entries read from silences.json when the UI is on.
+	silences *silenceStore
 	// registry is the live target registry built by startCollectors.
 	registry *runtimeRegistry
 	resolver *tsResolver
@@ -126,6 +129,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 		dynamic:  nil,
 		uiRoutes: nil,
+		silences: nil,
 		registry: nil,
 		resolver: nil,
 		presence: nil,
@@ -232,7 +236,61 @@ func (a *app) loadStores(once bool, stderr io.Writer) bool {
 		a.cfg.mergeRoutes(a.uiRoutes, a.log)
 		a.cfg.mergeDynamic(a.dynamic, a.log)
 	}
+	a.loadSilenceFile(once)
 	return true
+}
+
+// loadSilenceFile reads silences.json when the UI is on, after dynamic
+// monitors are merged. --once does not look at the file. When the UI is off
+// the file is left unread, with a warning if it exists. A file that cannot
+// be decoded is logged and startup continues with no silences.
+func (a *app) loadSilenceFile(once bool) {
+	dir := a.cfg.Collector.StateDir
+	if dir == "" || once {
+		return
+	}
+	path := filepath.Join(dir, silencesFileName)
+	if !a.ui {
+		if _, err := os.Stat(path); err == nil {
+			a.log.Warn(silencesFileName+" is present but the UI is off; leaving it unread", "file", path)
+		}
+		return
+	}
+	a.silences = loadSilences(dir, silenceNames(a.cfg), a.clock, a.log)
+	a.registerSilenceGauge()
+}
+
+// silenceNames is the monitors a stored silence may name: configured and
+// dynamic targets, not learned routers.
+func silenceNames(cfg *Config) map[string]bool {
+	names := make(map[string]bool)
+	if cfg == nil {
+		return names
+	}
+	for _, t := range cfg.Targets {
+		if t.Name != "" && !t.Implicit {
+			names[t.Name] = true
+		}
+	}
+	return names
+}
+
+// registerSilenceGauge exports tailwatch_silences_active when the UI is on.
+// The value is computed at scrape time from the published map and the clock.
+func (a *app) registerSilenceGauge() {
+	if a == nil || !a.ui || a.silences == nil {
+		return
+	}
+	a.metricRegisterer().MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Namespace: metricNamespace,
+		Name:      "silences_active",
+		Help:      "Active maintenance silences.",
+	}, func() float64 {
+		if a.silences == nil || a.clock == nil {
+			return 0
+		}
+		return float64(a.silences.activeCount(a.clock.Now()))
+	}))
 }
 
 // registerUIFlag adds the tri-state --ui flag. The returned pointer stays nil
@@ -294,7 +352,7 @@ func (a *app) buildNotifier() error {
 	n, err := newNotifier(notifierConfig{
 		Clock: a.clock, Log: a.log, Sinks: a.cfg.Sinks, Collector: a.collector,
 		StateDir: a.cfg.Collector.StateDir, Alerts: nil, Tags: nil, Registry: a.metricRegisterer(),
-		NewSink: nil, Env: a.env, Jitter: nil, IntakeCap: 0,
+		NewSink: nil, Env: a.env, Jitter: nil, IntakeCap: 0, Silences: a.silences,
 	})
 	if err != nil {
 		return err
@@ -633,6 +691,9 @@ func (a *app) mountMonitorUI(mux *http.ServeMux) {
 	mgr := newMonitorManager(a.cfg, a.dynamic, a.registry, a.alerts, a.log)
 	mgr.env = a.env
 	mgr.clock = a.clock
+	if a.silences != nil {
+		mgr.silences = a.silences
+	}
 	mgr.bindChecks = a.bindChecks
 	mgr.peers = a.presence
 	mgr.routeEntries = slices.Clone(a.uiRoutes)

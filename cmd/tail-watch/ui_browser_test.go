@@ -564,3 +564,156 @@ func TestUIBrowserHostilePeerNameIsText(t *testing.T) {
 		t.Errorf("peer name ran script: %v", pwned)
 	}
 }
+
+func editorUI(t *testing.T, e *apiEnv) playwright.Page {
+	t.Helper()
+	src := &switchingIdentity{mu: sync.Mutex{}, who: roleWho(`{"role":"editor"}`), err: nil}
+	return uiRolePage(t, e, src)
+}
+
+func viewerUI(t *testing.T, e *apiEnv) playwright.Page {
+	t.Helper()
+	src := &switchingIdentity{mu: sync.Mutex{}, who: roleWho(`{"role":"viewer"}`), err: nil}
+	return uiRolePage(t, e, src)
+}
+
+func putUISilence(t *testing.T, e *apiEnv, target, reason, by string) {
+	t.Helper()
+	now := time.Now().UTC().Truncate(time.Second)
+	_, err := e.mgr.silences.set(silence{
+		Target:    target,
+		Reason:    reason,
+		CreatedBy: by,
+		CreatedAt: now,
+		EndsAt:    now.Add(2 * time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func clickSel(t *testing.T, page playwright.Page, sel string) {
+	t.Helper()
+	if err := page.Locator(sel).Click(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitSel(t *testing.T, page playwright.Page, sel string) {
+	t.Helper()
+	if err := page.Locator(sel).WaitFor(); err != nil {
+		t.Fatalf("%s: %v", sel, err)
+	}
+}
+
+func textOf(t *testing.T, page playwright.Page, sel string) string {
+	t.Helper()
+	text, err := page.Locator(sel).TextContent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
+func openSilenceDialog(t *testing.T, page playwright.Page, name string) {
+	t.Helper()
+	waitSel(t, page, "[data-name="+name+"]")
+	clickSel(t, page, `[aria-label="Silence `+name+`"]`)
+	waitSel(t, page, "#silence-dialog")
+}
+
+func TestUIBrowserEditorSilencesYAMLMonitor(t *testing.T) {
+	t.Parallel()
+	e := newAPIEnv(t)
+	page := editorUI(t, e)
+	openSilenceDialog(t, page, "nyc-router")
+	if got := fieldValue(t, page, "#silence-duration"); got != "2h" {
+		t.Fatalf("duration %q", got)
+	}
+	choose(t, page.Locator("#silence-duration"), "2h")
+	fill(t, page, "#silence-reason", "kernel upgrade")
+	clickSel(t, page, "#silence-save")
+	waitSel(t, page, "[data-name=nyc-router] .silence-note")
+	waitHidden(t, page, "#silence-dialog")
+	note := textOf(t, page, "[data-name=nyc-router] .silence-note")
+	if !strings.Contains(note, "kernel upgrade") || !strings.Contains(note, "alice@example.com") ||
+		!strings.Contains(note, "Silenced until") {
+		t.Fatalf("note %q", note)
+	}
+	if n := countOf(t, page.Locator(`[aria-label="Edit nyc-router"]`)); n != 0 {
+		t.Fatal("a YAML row offered Edit")
+	}
+	sil, ok := e.mgr.silences.active("nyc-router", time.Now())
+	if !ok || sil.Reason != "kernel upgrade" || sil.CreatedBy != "alice@example.com" ||
+		!sil.EndsAt.Equal(sil.CreatedAt.Add(2*time.Hour)) {
+		t.Fatalf("store %+v ok=%v", sil, ok)
+	}
+
+	clickSel(t, page, `[aria-label="End silence nyc-router"]`)
+	waitHidden(t, page, "[data-name=nyc-router] .silence-note")
+	waitSel(t, page, `[aria-label="Silence nyc-router"]`)
+	if _, still := e.mgr.silences.active("nyc-router", time.Now()); still {
+		t.Fatal("ending the silence left it in the store")
+	}
+}
+
+func TestUIBrowserRefusedSilenceStaysOpen(t *testing.T) {
+	t.Parallel()
+	e := newAPIEnv(t)
+	page := editorUI(t, e)
+	openSilenceDialog(t, page, "nyc-router")
+	fill(t, page, "#silence-reason", "   ")
+	clickSel(t, page, "#silence-save")
+	waitSel(t, page, `#silence-form .field[data-field="reason"] .error`)
+	if visible, err := page.Locator("#silence-dialog").IsVisible(); err != nil || !visible {
+		t.Fatalf("dialog closed: %v", err)
+	}
+	got := textOf(t, page, `#silence-form .field[data-field="reason"] .error`)
+	if !strings.Contains(got, "required") {
+		t.Fatalf("reason error %q", got)
+	}
+	if n := countOf(t, page.Locator("#form .field.invalid")); n != 0 {
+		t.Fatalf("editor form marked %d fields invalid", n)
+	}
+	if _, ok := e.mgr.silences.active("nyc-router", time.Now()); ok {
+		t.Fatal("a refused silence was stored")
+	}
+}
+
+func TestUIBrowserViewerSeesSilenceNote(t *testing.T) {
+	t.Parallel()
+	e := newAPIEnv(t)
+	putUISilence(t, e, "nyc-router", "kernel upgrade", "ada@example.com")
+	page := viewerUI(t, e)
+	waitSel(t, page, "[data-name=nyc-router] .silence-note")
+	note := textOf(t, page, "[data-name=nyc-router] .silence-note")
+	if !strings.Contains(note, "kernel upgrade") || !strings.Contains(note, "ada@example.com") {
+		t.Fatalf("note %q", note)
+	}
+	if n := countOf(t, page.Locator(`[aria-label^="Silence "], [aria-label^="End silence "]`)); n != 0 {
+		t.Fatalf("viewer saw %d silence controls", n)
+	}
+}
+
+func TestUIBrowserSilenceReasonIsText(t *testing.T) {
+	t.Parallel()
+	e := newAPIEnv(t)
+	const reason = `<img src=x onerror=window.pwned=1>`
+	putUISilence(t, e, "nyc-router", reason, "ada@example.com")
+	page := uiPageOn(t, e, uiPeers())
+	waitSel(t, page, "[data-name=nyc-router] .silence-note")
+	note := textOf(t, page, "[data-name=nyc-router] .silence-note")
+	if !strings.Contains(note, reason) {
+		t.Fatalf("note %q", note)
+	}
+	if n := countOf(t, page.Locator("[data-name=nyc-router] img")); n != 0 {
+		t.Fatalf("%d img elements created from a silence reason", n)
+	}
+	pwned, err := page.Evaluate("window.pwned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pwned != nil {
+		t.Errorf("silence reason ran script: %v", pwned)
+	}
+}

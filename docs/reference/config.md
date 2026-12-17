@@ -76,6 +76,8 @@ targets:
     severity: warn
     parent: nyc-router
     insecure_tls: true
+    http_headers:
+      Accept: text/html
     checks:
       - icmp
       - tcp:445
@@ -146,6 +148,8 @@ heartbeat:
   is on. See [Manage monitors in the UI](../how-to/monitor-ui.md).
 - `targets.json`: monitors created in the UI. Mode `0600`. Read only when the UI
   is on.
+- `silences.json`: maintenance silences. Mode `0600`. Read only when the UI is
+  on. See [Silence a monitor](../how-to/silence-a-monitor.md).
 
 `state_dir` is required when `ui` is on (startup exits with an error otherwise)
 and when any sink sets `queue: disk`. `--once` ignores `ui`.
@@ -197,6 +201,8 @@ Local-only mode changes what the loader accepts:
 - A target without `network` defaults to `local` instead of `tailnet`.
 - A target with `network: tailnet` is rejected.
 - `tsping` and `key-expiry` checks are rejected.
+- A `dns:` check on `100.100.100.100` or `fd7a:115c:a1e0::53` is rejected. A
+  `dns:` check on any other address is allowed.
 - `ui: true` is rejected, and so is the `--ui` flag.
 - `collector.authorization` is rejected.
 - `collector.setec` is rejected.
@@ -245,6 +251,7 @@ Constraints are checked on each target after defaults and overrides are merged.
 | `network` | string | no | `tailnet` | `tailnet` or `local`. |
 | `parent` | string | no | empty | Name of another target whose only check is `icmp` or `tsping`. |
 | `insecure_tls` | bool | no | `false` | Skip certificate verification for `http:` and `tls:` checks on this target. A `tls:` check still enforces the leaf's dates. |
+| `http_headers` | map of string to string | no | empty | Non-secret headers added to every `http:` check on this target. See [`http:<url>`](checks.md#httpurl). |
 | `interval` | duration | no | `defaults.interval` | Time between runs of each check. |
 | `timeout` | duration | no | `defaults.timeout` | Per-run cancellation time. |
 | `fail_threshold` | integer | no | `defaults.fail_threshold` | Consecutive failures that mark the target `DOWN`. |
@@ -256,6 +263,12 @@ Rules enforced across targets:
 
 - `tsping` and `key-expiry` are invalid when `network` is `local`. `key-expiry` also
   rejects a literal non-Tailscale IP address.
+- A `dns:` check on the Tailscale resolver address (`100.100.100.100` or
+  `fd7a:115c:a1e0::53`) is invalid when `network` is `local`
+  (`dns on the Tailscale resolver address is not valid for network local`) and
+  under `collector.local_only`
+  (`dns on the Tailscale resolver address is not valid in local-only mode`).
+  Any other resolver address is allowed in both.
 - An `http:` check's URL host must equal `addr`. Comparison ignores case and a
   trailing dot, and treats equivalent IP forms as equal.
 - `parent` must name a target in the same list, and that target must have

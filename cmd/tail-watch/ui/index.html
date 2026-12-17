@@ -132,7 +132,7 @@
           <div id="check-rows"></div>
           <button type="button" id="add-check">Add check</button>
         </div>
-        <p class="hint">Each check runs against the address above. An HTTP check uses the address as its host.</p>
+        <p class="hint">Each check runs against the address above. An HTTP check uses the address as its host. Leave expected status empty to accept any status from 200 through 399.</p>
         <p class="error"></p>
       </div>
       <div class="field" data-field="parent">
@@ -153,6 +153,11 @@
       <div class="field check" data-field="insecure_tls">
         <input id="f-insecure_tls" name="insecure_tls" type="checkbox">
         <label for="f-insecure_tls">Skip certificate verification for HTTP and TLS checks</label>
+        <p class="error"></p>
+      </div>
+      <div class="field wide" data-field="http_headers">
+        <label for="f-http_headers">HTTP headers (one Name: value per line, applies to HTTP checks)</label>
+        <textarea id="f-http_headers" name="http_headers" rows="3" spellcheck="false"></textarea>
         <p class="error"></p>
       </div>
     </div>
@@ -262,6 +267,33 @@
     <div class="actions">
       <button type="button" id="route-confirm-cancel">Cancel</button>
       <button type="button" id="route-confirm-ok" class="danger">Delete</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="silence-dialog" aria-labelledby="silence-title">
+  <form id="silence-form">
+    <h2 id="silence-title">Silence monitor</h2>
+    <p id="silence-form-error" class="form-error" role="alert" hidden></p>
+    <div class="field" data-field="duration">
+      <label for="silence-duration">Duration</label>
+      <select id="silence-duration" name="duration">
+        <option value="1h">1h</option>
+        <option value="2h" selected>2h</option>
+        <option value="4h">4h</option>
+        <option value="8h">8h</option>
+        <option value="24h">24h</option>
+      </select>
+      <p class="error"></p>
+    </div>
+    <div class="field" data-field="reason">
+      <label for="silence-reason">Reason</label>
+      <input id="silence-reason" name="reason" required maxlength="200" autocomplete="off" spellcheck="false">
+      <p class="error"></p>
+    </div>
+    <div class="actions">
+      <button type="button" id="silence-cancel">Cancel</button>
+      <button type="submit" id="silence-save" class="primary">Save</button>
     </div>
   </form>
 </dialog>

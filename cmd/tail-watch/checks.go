@@ -6,12 +6,9 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/netip"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,8 +29,7 @@ const (
 	checkTSPing    = "tsping"
 	checkTLS       = "tls"
 	checkKeyExpiry = "key-expiry"
-	httpBodyLimit  = 1 << 20
-	httpExcerpt    = 300
+	checkDNS       = "dns"
 	statusCacheTTL = 30 * time.Second
 
 	icmpPermissionMsg = "cannot open an ICMP socket: set net.ipv4.ping_group_range or grant CAP_NET_RAW"
@@ -69,7 +65,7 @@ func parsePort(portStr, kind string) (int, error) {
 // knownCheckKinds lists every check kind parseCheck accepts, in the order the
 // docs present them. A check string's kind is the text before its first colon.
 func knownCheckKinds() []string {
-	return []string{checkICMP, checkTCP, checkHTTP, checkTSPing, checkTLS, checkKeyExpiry}
+	return []string{checkICMP, checkTCP, checkHTTP, checkTSPing, checkTLS, checkKeyExpiry, checkDNS}
 }
 
 func parseCheck(s string) (check, error) {
@@ -97,13 +93,9 @@ func parseCheck(s string) (check, error) {
 		}
 		return tcpCheck{port: port}, nil
 	case strings.HasPrefix(s, "http:"):
-		rest := strings.TrimPrefix(s, "http:")
-		urlPart, text, hasText := strings.Cut(rest, "|")
-		u, err := url.Parse(urlPart)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, fmt.Errorf("invalid HTTP URL %q", urlPart)
-		}
-		return httpCheck{raw: s, url: urlPart, host: u.Hostname(), text: text, match: hasText}, nil
+		return parseHTTPCheck(s)
+	case strings.HasPrefix(s, "dns:"):
+		return parseDNSCheck(strings.TrimPrefix(s, "dns:"))
 	default:
 		return nil, fmt.Errorf("unknown check type %q", s)
 	}
@@ -246,13 +238,16 @@ func (c tlsCheck) Kind() string { return checkTLS }
 // check is its port and effective window: tls:443, tls:443|7d and
 // tls:443|168h probe alike, and two severities on one port and window always
 // fail together. key-expiry shares the same effective-window normalization.
-// Every other check is its string.
+// A dns: check is its lower-case name, upper-case type and canonical
+// expected address. Every other check is its string.
 func probeKey(c check) string {
 	switch c := c.(type) {
 	case tlsCheck:
 		return fmt.Sprintf("tls:%d|%s", c.port, c.expiryWindow())
 	case keyExpiryCheck:
 		return fmt.Sprintf("key-expiry:%s", c.expiryWindow())
+	case dnsCheck:
+		return c.identity()
 	default:
 		return c.String()
 	}
@@ -471,109 +466,6 @@ func leafName(cert *x509.Certificate) string {
 		return cert.DNSNames[0]
 	}
 	return cert.Subject.String()
-}
-
-type httpCheck struct {
-	raw   string
-	url   string
-	host  string
-	text  string
-	match bool
-}
-
-func (c httpCheck) String() string { return c.raw }
-func (c httpCheck) Kind() string   { return checkHTTP }
-
-// httpStatusError is an HTTP check that received a status outside 2xx and 3xx.
-type httpStatusError struct {
-	code int
-}
-
-func (e *httpStatusError) Error() string {
-	if e == nil {
-		return "HTTP status"
-	}
-	return fmt.Sprintf("HTTP status %d", e.code)
-}
-
-// httpBodyError is an HTTP check whose body did not contain the required text.
-type httpBodyError struct {
-	text    string
-	excerpt string
-}
-
-func (e *httpBodyError) Error() string {
-	if e == nil {
-		return "body missing"
-	}
-	return fmt.Sprintf("body missing %q; first 300 bytes: %q", e.text, e.excerpt)
-}
-
-func (c httpCheck) Run(ctx context.Context, env netEnv, t *Target) (Result, error) {
-	res := Result{Target: t, Check: c.String(), Kind: c.Kind(),
-		Start:      time.Time{},
-		Generation: 0,
-		Latency:    0,
-		Err:        nil,
-		Ping:       nil,
-	}
-	start := time.Now()
-	transport := &http.Transport{
-		Proxy:             nil, // Probe the target directly, ignoring environment proxies.
-		DialContext:       env.Dial,
-		DisableKeepAlives: true,
-		ForceAttemptHTTP2: false,
-	}
-	if t != nil && t.InsecureTLS {
-		// Devices such as a NAS often present a self-signed certificate.
-		// Certificate expiry is the tls: check.
-		transport.TLSClientConfig = &tls.Config{
-			InsecureSkipVerify: true, //nolint:gosec // Per-target insecure_tls opt-in.
-		}
-	}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url, nil)
-	if err != nil {
-		res.Err = err
-		return res, err
-	}
-	resp, err := client.Do(req)
-	res.Latency = time.Since(start)
-	if err != nil {
-		err = classifyProbeErr(err, false)
-		res.Err = err
-		return res, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
-		err = &httpStatusError{code: resp.StatusCode}
-		res.Err = err
-		return res, err
-	}
-	if !c.match {
-		return res, nil
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, httpBodyLimit))
-	if err != nil {
-		res.Err = err
-		return res, err
-	}
-	if !strings.Contains(string(body), c.text) {
-		excerpt := body
-		if len(excerpt) > httpExcerpt {
-			excerpt = excerpt[:httpExcerpt]
-		}
-		err = &httpBodyError{text: c.text, excerpt: string(excerpt)}
-		res.Err = err
-		return res, err
-	}
-	return res, nil
 }
 
 type tspingCheck struct {

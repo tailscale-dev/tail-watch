@@ -46,7 +46,10 @@ Phase 2 of the original design, ordered by value to an operator who already runs
 - [ ] DNS / MagicDNS and split-DNS check (`dns:`): probe internal split-DNS resolvers
   behind a subnet router (`golang.org/x/net/dns/dnsmessage` over `netEnv.Dial`) or
   tailscaled's MagicDNS/split-DNS path (`local.Client.QueryDNS`), inheriting
-  subnet-router dependency suppression [M]
+  subnet-router dependency suppression [M]. `add-dns-check` asks tailscaled at
+  `100.100.100.100` instead, because LocalAPI `dns-query` needs write access
+  (root or the operator); a read-only `dns-query` is a gap to report to
+  Tailscale.
 - [ ] Richer `http:` check assertions: support expected HTTP status codes (for example
   `302` or `401` on internal admin UIs), `HEAD` requests, and non-secret request headers
   while staying up/down only [S]
