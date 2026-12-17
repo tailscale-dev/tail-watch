@@ -351,6 +351,92 @@ func TestSelfHealthEqualDeadlinesAnnounceFirst(t *testing.T) {
 	}
 }
 
+// overdueSettleStopped announces one impairment, clears it, and stops the
+// settle timer. The clock then passes that deadline without the callback.
+// It returns the announced note and the time the next event runs.
+func overdueSettleStopped(t *testing.T) (*healthFixture, collectorNote, time.Time) {
+	t.Helper()
+	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
+	f := newHealthFixture(t, start)
+	t.Cleanup(f.h.stopTimers)
+	f.apply(healthNotify(ipn.Stopped))
+	f.advance(impairedEventDelay)
+	notes := f.nt.impairedNotes()
+	if len(notes) != 1 || !notes[0].since.Equal(start) || notes[0].state != "Stopped" {
+		t.Fatalf("impaired = %+v", notes)
+	}
+	f.apply(healthNotify(ipn.Running))
+	cleared := f.clock.Now()
+	f.h.mu.Lock()
+	armed := f.h.settleTimer != nil && f.h.settleAt.Equal(cleared.Add(collectorSettle))
+	stopped := false
+	if armed {
+		stopped = f.h.settleTimer.Stop()
+	}
+	f.h.mu.Unlock()
+	if !armed || !stopped {
+		t.Fatal("settle timer was not armed")
+	}
+	f.clock.Advance(collectorSettle + time.Second)
+	f.h.callbacks.Wait()
+	if len(f.nt.recoveredNotes()) != 0 || testutil.ToFloat64(f.h.impaired) != 1 {
+		t.Fatal("settle callback ran after its timer was stopped")
+	}
+	return f, notes[0], f.clock.Now()
+}
+
+// The next impairing note must not swallow a recovery whose settle callback
+// has not run.
+func TestSelfHealthOverdueSettleBeforeNextImpairment(t *testing.T) {
+	t.Parallel()
+	f, first, arrived := overdueSettleStopped(t)
+	f.apply(healthNotify(ipn.NeedsLogin))
+	got := f.nt.recoveredNotes()
+	if len(got) != 1 || !got[0].since.Equal(first.since) || got[0].errText != first.errText ||
+		got[0].state != first.state {
+		t.Fatalf("recovered = %+v, want the first impairment %+v", got, first)
+	}
+	f.h.mu.Lock()
+	since, effective, announced := f.h.since, f.h.effective, f.h.announced
+	f.h.mu.Unlock()
+	if !effective || announced || !since.Equal(arrived) {
+		t.Fatalf(
+			"effective %v announced %v since %s, want a new impairment at %s",
+			effective, announced, since, arrived,
+		)
+	}
+	f.advance(impairedEventDelay - time.Second)
+	if n := len(f.nt.impairedNotes()); n != 1 {
+		t.Fatalf("impaired before the new minute = %d", n)
+	}
+	f.advance(time.Second)
+	second := f.nt.impairedNotes()
+	if len(second) != 2 || !second[1].since.Equal(arrived) || second[1].state != "NeedsLogin" {
+		t.Fatalf("second impaired = %+v, want since %s", second, arrived)
+	}
+}
+
+// A lost bus must not swallow a recovery whose settle callback has not run.
+func TestSelfHealthOverdueSettleBeforeUnreachable(t *testing.T) {
+	t.Parallel()
+	f, first, arrived := overdueSettleStopped(t)
+	f.h.markUnreachable()
+	got := f.nt.recoveredNotes()
+	if len(got) != 1 || !got[0].since.Equal(first.since) || got[0].errText != first.errText ||
+		got[0].state != first.state {
+		t.Fatalf("recovered = %+v, want the first impairment %+v", got, first)
+	}
+	f.h.mu.Lock()
+	since, effective, announced := f.h.since, f.h.effective, f.h.announced
+	f.h.mu.Unlock()
+	if !effective || announced || !since.Equal(arrived) {
+		t.Fatalf(
+			"effective %v announced %v since %s, want a new impairment at %s",
+			effective, announced, since, arrived,
+		)
+	}
+}
+
 func TestSelfHealthShortRestart(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)

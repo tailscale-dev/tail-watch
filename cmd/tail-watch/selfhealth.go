@@ -265,21 +265,30 @@ func (h *selfHealth) backoffLogf() logger.Logf {
 	}
 }
 
+// apply records one bus notification. Deadlines already due are applied
+// before that notification, so a note cannot cancel a settle or an announce
+// whose callback has not taken emit yet.
 func (h *selfHealth) apply(n ipn.Notify, reseed bool) {
 	h.emit.Lock()
 	defer h.emit.Unlock()
 	h.mu.Lock()
+	due := h.dueLocked(h.clock.Now())
 	changed, started, view, reasons := h.absorbLocked(n, reseed)
 	h.mu.Unlock()
+	h.perform(due)
 	h.finish(changed, started, view, reasons)
 }
 
+// markUnreachable records a lost bus. Deadlines already due are applied
+// before the unreachable state, as in apply.
 func (h *selfHealth) markUnreachable() {
 	h.emit.Lock()
 	defer h.emit.Unlock()
 	h.mu.Lock()
+	due := h.dueLocked(h.clock.Now())
 	if h.unreachable {
 		h.mu.Unlock()
+		h.perform(due)
 		return
 	}
 	h.unreachable = true
@@ -290,6 +299,7 @@ func (h *selfHealth) markUnreachable() {
 		reasons = h.report.errText
 	}
 	h.mu.Unlock()
+	h.perform(due)
 	h.finish(true, started, view, reasons)
 }
 

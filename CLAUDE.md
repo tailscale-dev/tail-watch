@@ -102,7 +102,10 @@
   flag set before targets are scheduled. The record's `collector` name is what
   the restored `collector.recovered` uses; an empty name falls back to the
   current collector. `nextDue` applies an overdue settle before the announce,
-  and equal deadlines announce first. A connected session of at least
+  and equal deadlines announce first. `apply` and `markUnreachable` run those
+  deadlines (`dueLocked`) before absorbing a new note, so a bus notification
+  cannot cancel an overdue settle whose callback has not taken `emit`.
+  A connected session of at least
   `selfHealthBackoffMax` resets reconnect backoff. `markUnreachable` closes the
   startup ready channel, so a connection error releases tailnet probes at once.
   Silences withhold only a target's own events, so collector events bypass
