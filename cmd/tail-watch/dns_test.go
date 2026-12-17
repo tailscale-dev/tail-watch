@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -605,7 +606,7 @@ func packDNS(
 	msg.Header.RecursionAvailable = true
 	msg.Header.RCode = rcode
 	msg.Questions = []dnsmessage.Question{q}
-	msg.Answers = answers
+	msg.Answers = slices.Clone(answers)
 	return msg.Pack()
 }
 
