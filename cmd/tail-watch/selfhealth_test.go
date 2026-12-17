@@ -351,6 +351,15 @@ func TestSelfHealthEqualDeadlinesAnnounceFirst(t *testing.T) {
 	}
 }
 
+// stopArmedTimer stops timer when it is still armed for want.
+// The caller holds h.mu.
+func stopArmedTimer(timer tstime.TimerController, at, want time.Time) bool {
+	if timer == nil || !at.Equal(want) {
+		return false
+	}
+	return timer.Stop()
+}
+
 // overdueSettleStopped announces one impairment, clears it, and stops the
 // settle timer. The clock then passes that deadline without the callback.
 // It returns the announced note and the time the next event runs.
@@ -368,13 +377,9 @@ func overdueSettleStopped(t *testing.T) (*healthFixture, collectorNote, time.Tim
 	f.apply(healthNotify(ipn.Running))
 	cleared := f.clock.Now()
 	f.h.mu.Lock()
-	armed := f.h.settleTimer != nil && f.h.settleAt.Equal(cleared.Add(collectorSettle))
-	stopped := false
-	if armed {
-		stopped = f.h.settleTimer.Stop()
-	}
+	stopped := stopArmedTimer(f.h.settleTimer, f.h.settleAt, cleared.Add(collectorSettle))
 	f.h.mu.Unlock()
-	if !armed || !stopped {
+	if !stopped {
 		t.Fatal("settle timer was not armed")
 	}
 	f.clock.Advance(collectorSettle + time.Second)
@@ -385,12 +390,32 @@ func overdueSettleStopped(t *testing.T) (*healthFixture, collectorNote, time.Tim
 	return f, notes[0], f.clock.Now()
 }
 
+// checkOverdueRecoveryOrder fails unless the overdue settle reaches the
+// notifier and SetCollectorImpaired(false) before the new
+// SetCollectorImpaired(true). The alerter then ends impaired. The false
+// call's flag is already true because the replacement was absorbed first.
+func checkOverdueRecoveryOrder(t *testing.T, f *healthFixture) {
+	t.Helper()
+	want := []string{
+		"alerter true flag true",
+		"held",
+		"notifier impaired",
+		"alerter false flag true",
+		"notifier recovered",
+		"alerter true flag true",
+	}
+	if got := f.order.snapshot(); !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
+	}
+}
+
 // The next impairing note must not swallow a recovery whose settle callback
 // has not run.
 func TestSelfHealthOverdueSettleBeforeNextImpairment(t *testing.T) {
 	t.Parallel()
 	f, first, arrived := overdueSettleStopped(t)
 	f.apply(healthNotify(ipn.NeedsLogin))
+	checkOverdueRecoveryOrder(t, f)
 	got := f.nt.recoveredNotes()
 	if len(got) != 1 || !got[0].since.Equal(first.since) || got[0].errText != first.errText ||
 		got[0].state != first.state {
@@ -421,6 +446,7 @@ func TestSelfHealthOverdueSettleBeforeUnreachable(t *testing.T) {
 	t.Parallel()
 	f, first, arrived := overdueSettleStopped(t)
 	f.h.markUnreachable()
+	checkOverdueRecoveryOrder(t, f)
 	got := f.nt.recoveredNotes()
 	if len(got) != 1 || !got[0].since.Equal(first.since) || got[0].errText != first.errText ||
 		got[0].state != first.state {
@@ -434,6 +460,69 @@ func TestSelfHealthOverdueSettleBeforeUnreachable(t *testing.T) {
 			"effective %v announced %v since %s, want a new impairment at %s",
 			effective, announced, since, arrived,
 		)
+	}
+}
+
+// overdueAnnounceStopped impairs the collector and stops the announce timer.
+// The clock then passes that deadline without the callback.
+func overdueAnnounceStopped(t *testing.T, impair func(*healthFixture)) (*healthFixture, time.Time) {
+	t.Helper()
+	start := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
+	f := newHealthFixture(t, start)
+	t.Cleanup(f.h.stopTimers)
+	impair(f)
+	f.h.mu.Lock()
+	stopped := stopArmedTimer(f.h.announceTimer, f.h.announceAt, start.Add(impairedEventDelay))
+	f.h.mu.Unlock()
+	if !stopped {
+		t.Fatal("announce timer was not armed")
+	}
+	f.clock.Advance(impairedEventDelay + time.Second)
+	f.h.callbacks.Wait()
+	if n := len(f.nt.impairedNotes()); n != 0 {
+		t.Fatalf("announce callback ran after its timer was stopped: %d events", n)
+	}
+	return f, start
+}
+
+// An overdue announce keeps the report from when it came due. A later
+// impairing note must not replace it.
+func TestSelfHealthOverdueAnnounceBeforeNewNote(t *testing.T) {
+	t.Parallel()
+	f, start := overdueAnnounceStopped(t, func(f *healthFixture) {
+		f.apply(healthNotify(ipn.Stopped))
+	})
+	f.apply(healthNotify(ipn.NeedsLogin))
+	want := collectorNote{
+		since:    start,
+		errText:  "tailscaled state Stopped",
+		state:    "Stopped",
+		warnings: []string{},
+		deps:     nil,
+	}
+	notes := f.nt.impairedNotes()
+	if len(notes) != 1 || !notes[0].equal(want) {
+		t.Fatalf("impaired = %+v, want %+v", notes, want)
+	}
+}
+
+// A repeated lost bus still delivers an announce that was already due.
+func TestSelfHealthOverdueAnnounceWhileUnreachable(t *testing.T) {
+	t.Parallel()
+	f, start := overdueAnnounceStopped(t, func(f *healthFixture) {
+		f.h.markUnreachable()
+	})
+	f.h.markUnreachable()
+	want := collectorNote{
+		since:    start,
+		errText:  reasonUnreachable,
+		state:    tailscaledUnreachable,
+		warnings: []string{},
+		deps:     nil,
+	}
+	notes := f.nt.impairedNotes()
+	if len(notes) != 1 || !notes[0].equal(want) {
+		t.Fatalf("impaired = %+v, want %+v", notes, want)
 	}
 }
 
