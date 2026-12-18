@@ -52,9 +52,11 @@ func (c *countingClock) waitTimers(t *testing.T, prev int64) {
 	eventually(t, func() bool { return c.timers.Load() > prev })
 }
 
+// eventually polls until cond holds. The limit only bounds a hang: a disk-queue
+// test fsyncs dozens of times, and a busy CI disk can take most of a second each.
 func eventually(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(time.Minute)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
