@@ -45,7 +45,7 @@ func TestBindChecksTLS(t *testing.T) {
 	wired := &app{
 		cfg: nil, env: nil, log: nil, clock: clk, pub: nil, stdout: nil,
 		socket: "", listen: "", ui: false,
-		dynamic: nil, uiRoutes: nil, registry: nil,
+		dynamic: nil, uiRoutes: nil, silences: nil, registry: nil,
 		resolver: resolver, presence: nil, class: nil, learner: nil,
 		alerts: nil, notify: nil, metrics: nil,
 		collector: CollectorInfo{Name: "", TailscaleIP: ""},
@@ -78,7 +78,7 @@ func TestBindChecksTLS(t *testing.T) {
 	local := &app{
 		cfg: nil, env: nil, log: nil, clock: clk, pub: nil, stdout: nil,
 		socket: "", listen: "", ui: false,
-		dynamic: nil, uiRoutes: nil, registry: nil,
+		dynamic: nil, uiRoutes: nil, silences: nil, registry: nil,
 		resolver: nil, presence: nil, class: nil, learner: nil,
 		alerts: nil, notify: nil, metrics: nil,
 		collector: CollectorInfo{Name: "", TailscaleIP: ""},
@@ -129,7 +129,7 @@ func TestBoundTLSCheckUsesAppClock(t *testing.T) {
 	local := &app{
 		cfg: nil, env: nil, log: nil, clock: clk, pub: nil, stdout: nil,
 		socket: "", listen: "", ui: false,
-		dynamic: nil, uiRoutes: nil, registry: nil,
+		dynamic: nil, uiRoutes: nil, silences: nil, registry: nil,
 		resolver: nil, presence: nil, class: nil, learner: nil,
 		alerts: nil, notify: nil, metrics: nil,
 		collector: CollectorInfo{Name: "", TailscaleIP: ""},
@@ -809,6 +809,7 @@ targets:
 
 		dynamic:  nil,
 		uiRoutes: nil,
+		silences: nil,
 		registry: nil,
 		resolver: nil,
 		presence: nil,

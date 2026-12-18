@@ -6,6 +6,11 @@
 
 ### Added
 
+- A maintenance silence withholds `target.down`, escalation and flapping for one
+  monitor for up to 24 hours. Create it in the monitor UI or with
+  `POST /api/v1/silences`. A monitor that is still down when the silence ends
+  pages then, and `since` stays at the original failure. See
+  [Silence a monitor](docs/how-to/silence-a-monitor.md).
 - An `http:` check can expect a status set (`status=401`, `status=2xx,302`)
   and send `HEAD`. A target's `http_headers` adds non-secret request headers
   to every `http:` check on it. With `collector.authorization` on, viewers

@@ -24,6 +24,8 @@ need to do.
 - [Watch a Kubernetes ProxyGroup](how-to/kubernetes-proxygroup.md): an opt-in
   sidecar in the operator's proxy pods.
 - [Manage monitors in the UI](how-to/monitor-ui.md)
+- [Silence a monitor](how-to/silence-a-monitor.md): withhold pages for one
+  monitor for up to 24 hours.
 - [Expose the UI as a Tailscale Service](how-to/monitor-ui-service.md): an
   HTTPS name on the tailnet, with the listener left on loopback.
 - [Give the monitor UI viewer and editor roles](how-to/monitor-ui-roles.md):

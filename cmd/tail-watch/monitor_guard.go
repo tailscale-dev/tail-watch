@@ -54,8 +54,11 @@ func (m *monitorManager) guard(next http.HandlerFunc, op string) http.HandlerFun
 				return
 			}
 			msg, nameKey := "monitor write", "target"
-			if strings.HasPrefix(op, "route.") {
+			switch {
+			case strings.HasPrefix(op, "route."):
 				msg, nameKey = "route write", "route"
+			case strings.HasPrefix(op, "silence."):
+				msg, nameKey = "silence write", "target"
 			}
 			attrs := []slog.Attr{
 				slog.String("op", op),
@@ -135,6 +138,9 @@ func (m *monitorManager) routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/routes/{name}", m.guard(m.handleDeleteRoute, "route.delete"))
 	mux.HandleFunc("GET /api/v1/sinks", m.guardRead(m.handleListSinks))
 	mux.HandleFunc("POST /api/v1/route-preview", m.guard(m.handleRoutePreview, ""))
+	mux.HandleFunc("GET /api/v1/silences", m.guardRead(m.handleListSilences))
+	mux.HandleFunc("POST /api/v1/silences", m.guard(m.handleCreateSilence, "silence.create"))
+	mux.HandleFunc("DELETE /api/v1/silences/{name}", m.guard(m.handleDeleteSilence, "silence.delete"))
 	mux.HandleFunc("/api/v1/", notFoundJSON)
 }
 

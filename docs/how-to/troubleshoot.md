@@ -31,6 +31,11 @@ print to stderr and exit 1; log lines are JSON on stderr.
 | `queue: disk requires collector.state_dir` | A sink uses the disk queue with no `state_dir` | Set `collector.state_dir` or use `queue: memory` |
 | `dynamic monitors are inactive: the UI is off` (a warning) | `targets.json` has monitors but the UI is off, so they do not run | Turn the UI on, or ignore it |
 | `routes.json is present but the UI is off; leaving it unread` (a warning) | `routes.json` exists and the UI is off, so UI routes are not loaded and the file is not modified | Turn the UI on, or leave the file for a later upgrade. YAML `routes:` still apply |
+| `notification silenced` (informational) | A down, escalation, or flapping event for a silenced target was withheld | Check `GET /api/v1/silences` or the note on the monitor row. The target pages at the end of the silence if it is still down. See [Silence a monitor](silence-a-monitor.md) |
+| `silence ended` (informational, `paged`) | Logged only when a silence ends for a target that had a down, escalation or flapping withheld under it. A silence that withheld nothing logs no `silence ended`. `paged` true means the held `target.down`, an escalation, or a `target.flapping` for a monitor still flapping, was queued | Nothing to repair. `paged` false means no page was queued. See [Silence a monitor](silence-a-monitor.md) |
+| `silences.json is present but the UI is off; leaving it unread` (a warning) | Silences apply only when the UI is on, so nothing is silenced and the file is left unread | Turn the UI on, or leave the file until you do. See [Silence a monitor](silence-a-monitor.md) |
+| `cannot read silences.json` (an error) | The file could not be read or decoded. tail-watch started with no silences | The next silence write replaces the file. See [Silence a monitor](silence-a-monitor.md) |
+| `skipping silence in silences.json` (a warning, `reason`) | An entry could not be decoded, was expired, named no listed monitor, or was invalid, and was ignored; the other entries still load | Read `reason` on the log line. See [Silence a monitor](silence-a-monitor.md) |
 | `webhook sink is unsigned: no secret_env, secret_file or secret_setec` (a warning) | A webhook sink has no HMAC key | Add `secret_env` or `secret_setec`. See [Webhook](webhook-sink.md) and [setec](setec-secrets.md) |
 
 ## Check failures

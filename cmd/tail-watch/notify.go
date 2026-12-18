@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -41,6 +42,9 @@ type notifierConfig struct {
 	Jitter func() float64
 	// IntakeCap overrides the 4096-slot intake for tests.
 	IntakeCap int
+	// Silences is the maintenance-window store. Nil means nothing is silenced.
+	// The notifier reads only the published map and does not take the store mutex.
+	Silences *silenceStore
 }
 
 // notifier turns alert transitions into incidents and sink deliveries. One
@@ -59,8 +63,15 @@ type notifier struct {
 	store      *stateStore
 	sinks      map[string]sink
 	reconciled map[string]uint64
-	wake       map[string]chan struct{}
-	persistBad bool
+	// withheld names a target whose down, escalation or flap was dropped
+	// under a silence. A later tick releases it once that silence ends.
+	withheld map[string]bool
+	// flapReleased is the newest sequence a flapping silence release
+	// recorded. A down, escalation or flap at or below it was already
+	// covered by that target.flapping.
+	flapReleased map[string]uint64
+	wake         map[string]chan struct{}
+	persistBad   bool
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -88,17 +99,19 @@ func newNotifier(cfg notifierConfig) (*notifier, error) {
 	m := newNotifyMetrics(cfg.Registry, cfg.StateDir != "")
 	n := &notifier{
 		cfg: cfg, log: cfg.Log, clock: cfg.Clock, m: m,
-		intake:     make(chan Transition, cfg.IntakeCap),
-		mu:         sync.Mutex{},
-		b:          newBook(cfg.Log, m, cfg.Sinks),
-		store:      nil,
-		sinks:      map[string]sink{},
-		reconciled: map[string]uint64{},
-		wake:       map[string]chan struct{}{},
-		persistBad: false,
-		cancel:     nil,
-		wg:         sync.WaitGroup{},
-		routes:     atomic.Pointer[routeTable]{},
+		intake:       make(chan Transition, cfg.IntakeCap),
+		mu:           sync.Mutex{},
+		b:            newBook(cfg.Log, m, cfg.Sinks),
+		store:        nil,
+		sinks:        map[string]sink{},
+		reconciled:   map[string]uint64{},
+		withheld:     map[string]bool{},
+		flapReleased: map[string]uint64{},
+		wake:         map[string]chan struct{}{},
+		persistBad:   false,
+		cancel:       nil,
+		wg:           sync.WaitGroup{},
+		routes:       atomic.Pointer[routeTable]{},
 	}
 	for _, sc := range cfg.Sinks {
 		s, err := cfg.NewSink(sc)
@@ -187,6 +200,7 @@ func (n *notifier) loop(ctx context.Context) {
 		case tr := <-n.intake:
 			n.handle(tr)
 		case <-tick:
+			n.releaseSilences()
 			n.reconcile()
 			n.retryPersist()
 		case <-ctx.Done():
@@ -238,13 +252,32 @@ func transitionOfSnapshot(s alertSnapshot) Transition {
 
 // applyLocked maps one transition (or reconciled snapshot) onto the incident
 // book and reports whether anything changed. Sequences at or below the
-// target's reconciled sequence are stale and ignored.
+// target's reconciled sequence are stale and ignored. A stale sequence that
+// the flap-release watermark still covers is acknowledged, so reconcile
+// clears a dirty snapshot the flapping release left in place without
+// applying it again. It loads the route table once and passes that table to
+// withholdLocked and escalateLocked, so a route edit between the two cannot
+// change whether a silence withholds the escalation. A transition at or
+// below the target's flap-release watermark is dropped when it would be a
+// down, an escalation or a flap: the release already queued that
+// target.flapping, and a queued down must not open a page while the target
+// is still damping. A recovery and a removal still apply. The watermark is
+// cleared once the reconciled sequence passes it, and when the target is
+// removed. A down, escalation or flap sent normally, rather than withheld,
+// drops the target from withheld so a later silence release does not send
+// that event again.
 func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 	name := tr.Target.Name
+	if removed {
+		delete(n.flapReleased, name)
+	}
 	if tr.Sequence != 0 && tr.Sequence <= n.reconciled[name] {
+		n.acknowledgeCoveredLocked(name, tr.Sequence)
 		return false
 	}
+	rel, covered := n.flapReleased[name]
 	n.reconciled[name] = max(n.reconciled[name], tr.Sequence)
+	n.clearPassedFlapRelease(name)
 	if n.cfg.Alerts != nil {
 		defer n.cfg.Alerts.Acknowledge(name, tr.Sequence)
 	}
@@ -255,45 +288,235 @@ func (n *notifier) applyLocked(tr Transition, removed bool) bool {
 		}
 		return n.closeLocked(inc, n.clock.Now(), nil, reasonRemoved)
 	}
-	switch mapTransition(tr, inc != nil) {
+	kind := mapTransition(tr, inc != nil)
+	if covered && tr.Sequence != 0 && tr.Sequence <= rel &&
+		(kind == mapDown || kind == mapEscalate || kind == mapFlapping) {
+		return false
+	}
+	routes := n.routes.Load()
+	if n.withholdLocked(tr, inc, kind, routes) {
+		return false
+	}
+	sent := false
+	switch kind {
 	case mapDown:
-		id, ok := n.newIDLocked(prefixEvent)
-		if !ok {
-			return false
-		}
-		ev := newDownEventIn(id, n.cfg.Collector, tr, n.routes.Load())
-		sinks, mention := n.routeLocked(ev, tr.Target.Route)
-		n.b.openIncident(ev, targetDefOf(tr.Target), downSinceOf(tr), sinks, mention)
-		n.log.Info("incident opened", "target", name, "event", id, "check", tr.Check, "layer", string(tr.Layer))
-		return true
+		sent = n.openDownLocked(tr)
 	case mapRecovered:
 		return n.closeLocked(inc, tr.At, tr.Dependents, "")
 	case mapEscalate:
-		return n.escalateLocked(inc, tr)
+		sent = n.escalateLocked(inc, tr, routes)
 	case mapFlapping:
 		id, ok := n.newIDLocked(prefixEvent)
 		if !ok {
 			return false
 		}
 		n.enqueueOn(newFlappingEvent(id, n.cfg.Collector, tr), tr.Target.Route)
-		return true
+		sent = true
 	case mapNone:
 		return false
 	}
-	return false
+	if sent {
+		delete(n.withheld, name)
+	}
+	return sent
 }
 
-// escalateLocked replaces inc with a new incident when tr's down outranks the
-// incident's severity: inc closes with reason escalated, then the new down
-// opens. A down that does not outrank inc, or names no check, changes nothing.
-func (n *notifier) escalateLocked(inc *incident, tr Transition) bool {
-	// A restored incident's snapshot names no tripping check, so it cannot
-	// say what severity the target would page at now.
-	if tr.Check == "" {
+// acknowledgeCoveredLocked clears a dirty snapshot whose sequence the
+// flap-release watermark already covers. The sequence was reconciled, so
+// the snapshot is not applied again.
+func (n *notifier) acknowledgeCoveredLocked(name string, seq uint64) {
+	if n.cfg.Alerts == nil {
+		return
+	}
+	if rel, covered := n.flapReleased[name]; covered && seq <= rel {
+		n.cfg.Alerts.Acknowledge(name, seq)
+	}
+}
+
+// clearPassedFlapRelease drops a watermark the reconciled sequence has passed.
+// A transition at or below that sequence is already stale.
+func (n *notifier) clearPassedFlapRelease(name string) {
+	if rel, ok := n.flapReleased[name]; ok && n.reconciled[name] > rel {
+		delete(n.flapReleased, name)
+	}
+}
+
+// withholdLocked drops a silenced down or flap, and a silenced escalation
+// only when it would replace the open incident, and records that target in
+// withheld. routes is the caller's table for this decision, the same one
+// passed to escalateLocked, so a route publication between the two cannot
+// change the answer. A refused escalation is not a silenced event, so the
+// caller still runs escalateLocked, which changes nothing. The book is
+// unchanged here. The caller has already recorded the sequence.
+func (n *notifier) withholdLocked(tr Transition, inc *incident, kind mapKind, routes *routeTable) bool {
+	switch kind {
+	case mapDown, mapFlapping:
+	case mapEscalate:
+		if !wouldEscalate(inc, tr, routes) {
+			return false
+		}
+	case mapNone, mapRecovered:
+		return false
+	default:
 		return false
 	}
-	routes := n.routes.Load()
-	if downSeverity(tr, routes).rank() <= inc.Down.Severity.rank() {
+	name := tr.Target.Name
+	sil, ok := n.cfg.Silences.active(name, n.clock.Now())
+	if !ok {
+		return false
+	}
+	n.withheld[name] = true
+	typ := EventDown
+	if kind == mapFlapping {
+		typ = EventFlapping
+	}
+	n.m.silenced(typ)
+	n.log.Info("notification silenced",
+		"target", name, "type", string(typ), "ends_at", sil.EndsAt.UTC().Format(time.RFC3339))
+	return true
+}
+
+// openDownLocked opens a down incident for tr, as a mapped down does.
+func (n *notifier) openDownLocked(tr Transition) bool {
+	name := tr.Target.Name
+	id, ok := n.newIDLocked(prefixEvent)
+	if !ok {
+		return false
+	}
+	ev := newDownEventIn(id, n.cfg.Collector, tr, n.routes.Load())
+	sinks, mention := n.routeLocked(ev, tr.Target.Route)
+	n.b.openIncident(ev, targetDefOf(tr.Target), downSinceOf(tr), sinks, mention)
+	n.log.Info("incident opened", "target", name, "event", id, "check", tr.Check, "layer", string(tr.Layer))
+	return true
+}
+
+// releaseSilences pages every withheld target whose silence is no longer
+// active at clock.Now. Snapshots are read only when withheld is non-empty,
+// and never while n.mu is held. A silence that is still active, including
+// one whose end was extended, stays withheld. A target that was silenced but
+// withheld nothing is left alone.
+func (n *notifier) releaseSilences() {
+	n.mu.Lock()
+	if len(n.withheld) == 0 {
+		n.mu.Unlock()
+		return
+	}
+	n.mu.Unlock()
+	snaps := n.snapshotsByName()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	now := n.clock.Now()
+	ended := make([]string, 0)
+	for name := range n.withheld {
+		if _, silenced := n.cfg.Silences.active(name, now); silenced {
+			continue
+		}
+		ended = append(ended, name)
+	}
+	slices.Sort(ended)
+	changed := false
+	for _, name := range ended {
+		delete(n.withheld, name)
+		if n.releaseSilencedLocked(name, snaps[name], now) {
+			changed = true
+		}
+	}
+	if changed {
+		n.commitLocked()
+		n.wakeLocked()
+	}
+}
+
+func (n *notifier) snapshotsByName() map[string]alertSnapshot {
+	out := map[string]alertSnapshot{}
+	if n.cfg.Alerts == nil {
+		return out
+	}
+	for _, s := range n.cfg.Alerts.Snapshots() {
+		out[s.Name] = s
+	}
+	return out
+}
+
+// releaseSilencedLocked queues what name should send from its latest snapshot.
+// A snapshot that is still flapping queues one target.flapping, whether or
+// not an incident is open, and does not open or escalate. A non-flapping DOWN
+// snapshot opens a down when no incident is open and otherwise escalates.
+// That escalation uses the route table this call loads once.
+// A released down or escalation records and acknowledges the snapshot
+// sequence, so reconcile does not apply that snapshot again on this tick and
+// an older queued transition cannot close the released incident or page
+// twice. A flapping release records the sequence as the flap-release
+// watermark and does not acknowledge it, so the snapshot stays dirty. When
+// that sequence is still ahead of n.reconciled, reconcile re-applies it:
+// applyLocked drops a down, escalation or flap at or below the watermark, so
+// a DOWN copy does not page during damping or send a second flap, and it
+// still applies a recovery or a removal, so an UP copy closes an open
+// incident. A sequence already reconciled is only acknowledged, which still
+// clears the dirty mark. n.reconciled stays unchanged, so a recovery still
+// waiting in the intake applies, and a queued down, escalation or flap at
+// or below the watermark is dropped. A release that queues nothing leaves
+// the sequence alone, as does a missing, removed or non-DOWN snapshot that
+// is not flapping, so a queued transition still applies. The event time is
+// now, so a long silence does not expire or mark the notification late.
+// paged is true when any notification was queued, including target.flapping.
+func (n *notifier) releaseSilencedLocked(name string, s alertSnapshot, now time.Time) bool {
+	page := false
+	if s.Name == name && !s.Removed && s.Flapping {
+		tr := transitionOfSnapshot(s)
+		tr.At = now
+		tr.Flapping = true
+		id, ok := n.newIDLocked(prefixEvent)
+		if ok {
+			n.enqueueOn(newFlappingEvent(id, n.cfg.Collector, tr), tr.Target.Route)
+			page = true
+		}
+	} else if s.Name == name && !s.Removed && s.State == StateDown {
+		tr := transitionOfSnapshot(s)
+		tr.At = now
+		tr.Flapping = false
+		if inc := n.b.openIncidentFor(name); inc == nil {
+			page = n.openDownLocked(tr)
+		} else {
+			routes := n.routes.Load()
+			page = n.escalateLocked(inc, tr, routes)
+		}
+	}
+	if page {
+		if s.Flapping {
+			n.flapReleased[name] = max(n.flapReleased[name], s.Sequence)
+			n.clearPassedFlapRelease(name)
+		} else {
+			n.reconciled[name] = max(n.reconciled[name], s.Sequence)
+			n.clearPassedFlapRelease(name)
+			if n.cfg.Alerts != nil {
+				defer n.cfg.Alerts.Acknowledge(name, s.Sequence)
+			}
+		}
+	}
+	n.log.Info("silence ended", "target", name, "paged", page)
+	return page
+}
+
+// wouldEscalate reports whether tr would replace inc. escalateLocked and
+// withholdLocked share it, so a silence withholds an escalation only when
+// that escalation would be sent.
+func wouldEscalate(inc *incident, tr Transition, routes *routeTable) bool {
+	// A restored incident's snapshot names no tripping check, so it cannot
+	// say what severity the target would page at now.
+	if inc == nil || tr.Check == "" {
+		return false
+	}
+	return downSeverity(tr, routes).rank() > inc.Down.Severity.rank()
+}
+
+// escalateLocked replaces inc with a new incident when wouldEscalate reports
+// that tr outranks it: inc closes with reason escalated, then the new down
+// opens. routes is the table the caller loaded for this decision, and the
+// new down is ranked with it. A down that does not outrank inc, or names no
+// check, changes nothing.
+func (n *notifier) escalateLocked(inc *incident, tr Transition, routes *routeTable) bool {
+	if !wouldEscalate(inc, tr, routes) {
 		return false
 	}
 	id, ok := n.newIDLocked(prefixEvent)
@@ -438,9 +661,15 @@ func (n *notifier) openIncidents() []incident {
 
 // closeRemoved closes name's open incident with reason removed, as when a
 // configured target was deleted from the config while tail-watch was stopped.
+// The flap-release watermark is folded into the reconciled sequence first:
+// deleting it alone would let a down still queued below it open an incident.
 func (n *notifier) closeRemoved(name string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if watermark, ok := n.flapReleased[name]; ok {
+		n.reconciled[name] = max(n.reconciled[name], watermark)
+	}
+	delete(n.flapReleased, name)
 	if inc := n.b.openIncidentFor(name); inc != nil && n.closeLocked(inc, n.clock.Now(), nil, reasonRemoved) {
 		n.commitLocked()
 		n.wakeLocked()

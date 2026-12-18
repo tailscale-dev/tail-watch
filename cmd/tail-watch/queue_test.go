@@ -550,7 +550,9 @@ func TestCorruptSnapshotStopsStartup(t *testing.T) {
 		Sinks: []SinkConfig{sc}, StateDir: dir, Registry: prometheus.NewRegistry(),
 		NewSink: func(SinkConfig) (sink, error) {
 			return &fakeSink{name: "a", interval: 0, mu: sync.Mutex{}, script: nil, calls: nil, block: nil}, nil
-		}, Clock: nil, Log: nil, Collector: CollectorInfo{Name: "", TailscaleIP: ""}, Alerts: nil, Tags: nil, Env: nil, Jitter: nil, IntakeCap: 0,
+		},
+		Clock: nil, Log: nil, Collector: CollectorInfo{Name: "", TailscaleIP: ""},
+		Alerts: nil, Tags: nil, Env: nil, Jitter: nil, IntakeCap: 0, Silences: nil,
 	})
 	if err == nil || !strings.Contains(err.Error(), "corrupt") || !strings.Contains(err.Error(), path) {
 		t.Fatalf("want an actionable corruption error, got %v", err)
