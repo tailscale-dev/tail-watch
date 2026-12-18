@@ -26,3 +26,4 @@ dist/
 PR_MESSAGE.md
 /tasks.md
 /tail-watch
+/cmd/tail-watch/tail-watch
