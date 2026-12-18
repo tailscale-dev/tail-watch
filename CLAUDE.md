@@ -9,6 +9,8 @@
   no `package.json`.
 - `mise run build` writes `bin/tail-watch`. `mise run check` builds, tests, and
   lints. `mise run vulncheck` runs `govulncheck ./...` (pinned in `mise.toml`).
+- `TestNoCommittedBinaries` fails when git tracks a compiled program or a file over
+  1 MiB. `go build` run inside `cmd/tail-watch/` writes one there; use `mise run build`.
 
 ## Layout
 
