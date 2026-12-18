@@ -287,7 +287,7 @@ func setecHook(src secretSource) SinkConfig {
 func TestSetecValueStaysOffDisk(t *testing.T) {
 	t.Parallel()
 	const token = "SET-EC-DISK-TOKEN"
-	rc := newReceiver(t)
+	rc := newReceiver(t, 503, 503, 503)
 	fake := newSetecFake()
 	fake.set("hook/url", rc.srv.URL+"/"+token)
 	st := openTestStore(t, dialingEnv(nil), fake, []string{"hook/url"}, nil)
@@ -298,8 +298,11 @@ func TestSetecValueStaysOffDisk(t *testing.T) {
 		sinks: []SinkConfig{sc}, stateDir: dir, tags: nil, intake: 0, scripts: nil, clock: nil,
 	})
 	h.start(t)
+	before := h.clock.timers.Load()
 	h.n.ObserveTransition(downTransition(1, h.clock.Now()))
 	eventually(t, func() bool { return rc.count() >= 1 })
+	// Once the retry timer is armed, no save is renaming files under the scan.
+	h.clock.waitTimers(t, before)
 	raw, err := os.ReadFile(filepath.Join(dir, stateFileName))
 	if err != nil {
 		t.Fatal(err)
