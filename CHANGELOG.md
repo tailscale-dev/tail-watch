@@ -6,6 +6,18 @@
 
 ### Added
 
+- The collector watches its own tailscaled. While that daemon is unreachable,
+  not `Running`, or reporting an impairing health warning, tailnet targets are
+  suppressed and one `collector.impaired` alert replaces a page per target.
+  `collector.recovered` is sent when an announced impairment ends. A restart
+  restores that record and sends one `collector.recovered` with the original
+  `since`, `error`, and collector name once tailscaled is healthy, so a rename
+  still resolves the alert. A record saved without a name uses the current
+  collector name. A tailscaled that is still impaired does not send a second
+  `collector.impaired`. At startup, tailnet targets wait for the first health
+  message or connection error, at most 5 seconds. Targets on `network: local`
+  are unaffected. See
+  [Alert state](docs/explanation/alert-state.md).
 - A maintenance silence withholds `target.down`, escalation and flapping for one
   monitor for up to 24 hours. Create it in the monitor UI or with
   `POST /api/v1/silences`. A monitor that is still down when the silence ends
@@ -62,6 +74,9 @@
   volume mounted there takes the same mode.
 - `examples/compose.yaml` mounts a `tail-watch-state` volume at `/var/lib/tail-watch`, so
   open incidents, disk queues, and UI monitors and routes survive a restart.
+- A sink whose `events` list omits `collector.impaired` and `collector.recovered`
+  hears nothing while the collector is impaired. Add both events to that list.
+  See [Configuration](docs/reference/config.md).
 
 ### Fixed
 

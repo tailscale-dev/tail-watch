@@ -167,31 +167,32 @@ type fallOpen struct {
 
 // alerter is the per-target alert state machine.
 type alerter struct {
-	mu             sync.Mutex
-	clock          tstime.Clock
-	recheck        func(string)
-	gauge          *prometheus.GaugeVec
-	parents        map[string]string
-	targets        map[string]*targetState
-	pending        map[string]time.Time
-	required       map[string]struct{}
-	seen           map[string]struct{}
-	first          chan struct{}
-	firstOnce      sync.Once
-	out            []transitionConsumer
-	queue          []Transition
-	queueCap       int
-	cond           *sync.Cond
-	stop           bool
-	drained        sync.WaitGroup
-	seq            uint64
-	snapshots      map[string]*alertSnapshot
-	timerCallbacks sync.WaitGroup
-	nextGeneration uint64
-	syncing        bool
-	pendingOut     []string
-	falls          []fallOpen
-	routes         *atomic.Pointer[routeTable]
+	mu                sync.Mutex
+	clock             tstime.Clock
+	recheck           func(string)
+	gauge             *prometheus.GaugeVec
+	parents           map[string]string
+	targets           map[string]*targetState
+	pending           map[string]time.Time
+	required          map[string]struct{}
+	seen              map[string]struct{}
+	first             chan struct{}
+	firstOnce         sync.Once
+	out               []transitionConsumer
+	queue             []Transition
+	queueCap          int
+	cond              *sync.Cond
+	stop              bool
+	drained           sync.WaitGroup
+	seq               uint64
+	snapshots         map[string]*alertSnapshot
+	timerCallbacks    sync.WaitGroup
+	nextGeneration    uint64
+	syncing           bool
+	pendingOut        []string
+	falls             []fallOpen
+	routes            *atomic.Pointer[routeTable]
+	collectorImpaired bool
 }
 
 func newAlerter(cfg alertConfig) (*alerter, error) {
@@ -206,31 +207,32 @@ func newAlerter(cfg alertConfig) (*alerter, error) {
 		parents = map[string]string{}
 	}
 	a := &alerter{
-		mu:             sync.Mutex{},
-		clock:          clock,
-		recheck:        cfg.Recheck,
-		gauge:          newStateGauge(),
-		parents:        parents,
-		targets:        map[string]*targetState{},
-		pending:        map[string]time.Time{},
-		required:       map[string]struct{}{},
-		seen:           map[string]struct{}{},
-		first:          make(chan struct{}),
-		firstOnce:      sync.Once{},
-		out:            nil,
-		queue:          nil,
-		queueCap:       queueCapacity(cfg.QueueCap),
-		cond:           nil,
-		stop:           false,
-		drained:        sync.WaitGroup{},
-		seq:            0,
-		snapshots:      map[string]*alertSnapshot{},
-		timerCallbacks: sync.WaitGroup{},
-		nextGeneration: 0,
-		syncing:        false,
-		pendingOut:     nil,
-		falls:          nil,
-		routes:         cfg.Routes,
+		mu:                sync.Mutex{},
+		clock:             clock,
+		recheck:           cfg.Recheck,
+		gauge:             newStateGauge(),
+		parents:           parents,
+		targets:           map[string]*targetState{},
+		pending:           map[string]time.Time{},
+		required:          map[string]struct{}{},
+		seen:              map[string]struct{}{},
+		first:             make(chan struct{}),
+		firstOnce:         sync.Once{},
+		out:               nil,
+		queue:             nil,
+		queueCap:          queueCapacity(cfg.QueueCap),
+		cond:              nil,
+		stop:              false,
+		drained:           sync.WaitGroup{},
+		seq:               0,
+		snapshots:         map[string]*alertSnapshot{},
+		timerCallbacks:    sync.WaitGroup{},
+		nextGeneration:    0,
+		syncing:           false,
+		pendingOut:        nil,
+		falls:             nil,
+		routes:            cfg.Routes,
+		collectorImpaired: false,
 	}
 	a.cond = sync.NewCond(&a.mu)
 	if cfg.Registerer != nil {
@@ -680,6 +682,9 @@ func (a *alerter) escalate(ts *targetState, cs *checkState) {
 	if !ts.incidentOpen() || ts.flapping || ts.releasing {
 		return
 	}
+	if a.collectorImpaired && ts.target.Network != NetworkLocal {
+		return
+	}
 	name := checkName(ts, cs)
 	sev := a.severityOf(ts, name, cs.lastErr)
 	if sev.rank() <= ts.trip.Severity.rank() {
@@ -721,6 +726,22 @@ func (a *alerter) parentMayExplain(ts *targetState, cs *checkState) bool {
 func (ts *targetState) restartEscalationWindows() {
 	for _, cs := range ts.checks {
 		cs.escalateAfter = time.Time{}
+	}
+}
+
+// resetImpairedDownLocked drops failure counts on DOWN tailnet targets so
+// escalation after a collector impairment counts only later failures.
+func (a *alerter) resetImpairedDownLocked() {
+	for _, ts := range a.targets {
+		if ts.state != StateDown || ts.target.Network == NetworkLocal {
+			continue
+		}
+		for _, cs := range ts.checks {
+			cs.consecFail = 0
+			cs.runStart = time.Time{}
+			cs.escalateAfter = time.Time{}
+		}
+		ts.generation = a.newGeneration()
 	}
 }
 

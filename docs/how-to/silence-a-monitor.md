@@ -106,3 +106,13 @@ silence each of them. A silence on a parent that stays up does not hide a
 failure of a monitor behind it.
 
 Learned routers are not in the monitor list and cannot be silenced by name.
+
+## When the collector's tailscaled is impaired
+
+A silence covers one monitor. It does not withhold `collector.impaired` or
+`collector.recovered`. While the collector is impaired, tailnet monitors are
+`SUPPRESSED` (see [Alert state](../explanation/alert-state.md)), so a silence
+that ends then sends nothing for them. A monitor that is still failing after
+the collector recovers pages as usual, or is withheld if its silence is still
+on. A monitor that was already `DOWN` when the impairment started stays
+`DOWN`, so the page its silence withheld goes out when the silence ends.

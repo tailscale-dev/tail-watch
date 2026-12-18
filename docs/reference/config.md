@@ -139,9 +139,11 @@ heartbeat:
 
 `state_dir` holds:
 
-- `notification-state.json`: open incidents, per-sink delivery state, and the
-  pending events of `queue: disk` sinks. Mode `0600`. Written whenever
-  `state_dir` is set and at least one sink exists.
+- `notification-state.json`: open incidents, per-sink delivery state, the
+  pending events of `queue: disk` sinks, and an announced collector impairment
+  that has not yet recovered. A file written before that field existed still
+  loads. Mode `0600`. Written whenever `state_dir` is set and at least one
+  sink exists.
 - `routes.json`: routes created in the UI. Mode `0600`. Read only when the UI
   is on. See [Manage monitors in the UI](../how-to/monitor-ui.md).
 - `targets.json`: monitors created in the UI. Mode `0600`. Read only when the UI
@@ -336,7 +338,7 @@ A sink is a notification destination. For delivery behavior, see
 | `url_file` | string | one of `url_env`, `url_file`, `url_setec` | | File holding the destination URL. Not valid for `pagerduty`. |
 | `url_setec` | string | one of `url_env`, `url_file`, `url_setec` | | setec secret name holding the destination URL. Not valid for `pagerduty`. |
 | `min_severity` | string | no | `info` | `info`, `warn`, or `page`. Events below it are not sent. |
-| `events` | list of strings | no | all types | Event types to send. A `pagerduty` sink defaults to `target.down` and `target.recovered`. See the list below. |
+| `events` | list of strings | no | all types | Event types to send. A `pagerduty` sink defaults to `target.down`, `target.recovered`, `collector.impaired` and `collector.recovered`. See the list below. |
 | `match` | mapping | no | no filter | Target filters. See below. |
 | `max_age` | duration | no | `1h` | Age after which an undelivered event is dropped. Greater than 0. |
 | `queue` | string | no | `memory` | `memory` or `disk`. `disk` requires `collector.state_dir`. |
@@ -362,16 +364,23 @@ Valid `events` values:
 | `target.recovered` | yes |
 | `target.flapping` | yes |
 | `collector.started` | yes |
+| `collector.impaired` | yes |
+| `collector.recovered` | yes |
 | `test` | yes, by `notify-test` only |
 | `target.degraded` | never in this version; accepted and reserved |
 
 An event reaches a sink only when its type is listed (or `events` is unset), its
 severity is at least `min_severity`, and every key in `match` matches. A
-`pagerduty` sink with `events` unset receives only `target.down` and
-`target.recovered`, and it rejects any other listed type. The `test` event
-ignores all filters. An event with no target, such as `collector.started`,
-ignores `match`. A recovery goes to the sinks that were selected for its down,
-regardless of the current filters.
+`pagerduty` sink with `events` unset receives `target.down`,
+`target.recovered`, `collector.impaired` and `collector.recovered`, and it
+rejects any other listed type. The `test` event ignores all filters. An event
+with no target, such as `collector.started`, `collector.impaired` or
+`collector.recovered`, ignores `match`. A `target.recovered` goes to the sinks
+that were selected for its down, regardless of the current filters.
+
+While the collector is impaired, tailnet targets stay suppressed and send
+nothing, so add `collector.impaired` and `collector.recovered` to an explicit
+`events` list to hear about it. See [Alert state](../explanation/alert-state.md).
 
 ### `match`
 

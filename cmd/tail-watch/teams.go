@@ -80,9 +80,13 @@ func renderTeams(evs []Event, cfg SinkConfig) teamsMessage {
 	var body []teamsTextBlock
 	for _, ev := range shown {
 		head, color := teamsHeadline(ev, cfg.StatusURL)
+		detail := teamsDetail(ev)
+		if ev.Type == EventImpaired || ev.Type == EventCollectorRecovered {
+			detail = teamsCollectorDetail(ev)
+		}
 		body = append(body,
 			teamsTextBlock{Type: teamsBlockType, Text: head, Wrap: true, Color: color},
-			teamsTextBlock{Type: teamsBlockType, Text: teamsDetail(ev), Wrap: true, Color: ""},
+			teamsTextBlock{Type: teamsBlockType, Text: detail, Wrap: true, Color: ""},
 		)
 	}
 	if more := len(evs) - len(shown); more > 0 {
@@ -131,6 +135,15 @@ func teamsHeadline(ev Event, statusURL string) (string, string) {
 		return fmt.Sprintf("tail-watch started on %s", teamsEscape(ev.Collector.Name)), ""
 	case EventTest:
 		return fmt.Sprintf("tail-watch test notification from %s", teamsEscape(ev.Collector.Name)), ""
+	case EventImpaired:
+		return fmt.Sprintf("IMPAIRED tail-watch on %s", teamsEscape(ev.Collector.Name)), teamsColorDown
+	case EventCollectorRecovered:
+		after := humanDuration(secondsOf(ev.DurationSeconds))
+		return fmt.Sprintf(
+			"RECOVERED tail-watch on %s after %s",
+			teamsEscape(ev.Collector.Name),
+			after,
+		), teamsColorRecovered
 	case EventDegraded:
 		fallthrough
 	default:
@@ -182,11 +195,31 @@ func teamsDetail(ev Event) string {
 		}
 		line := fmt.Sprintf(slackTargetsBehind, len(deps)) + ": " + teamsEscape(strings.Join(shown, ", "))
 		if len(deps) > len(shown) {
-			line += ", …"
+			line += moreNamesMark
 		}
 		lines = append(lines, line)
 	}
 	// Teams markdown renders a single "\n" as a space; a blank line breaks.
+	return strings.Join(lines, "\n\n")
+}
+
+func teamsCollectorDetail(ev Event) string {
+	var lines []string
+	verb := "rechecked"
+	if ev.Type == EventImpaired {
+		verb = "suppressed"
+		if ev.Error != "" {
+			lines = append(lines, teamsEscape(truncate(ev.Error, teamsMaxErrorLen)))
+		}
+		if ev.Since != nil {
+			lines = append(lines, "since "+ev.Since.Time().UTC().Format(slackClockLayout))
+		}
+	}
+	if ev.Dependents != nil {
+		if dep := dependentLine(*ev.Dependents, verb, teamsMaxDeps, teamsEscape); dep != "" {
+			lines = append(lines, dep)
+		}
+	}
 	return strings.Join(lines, "\n\n")
 }
 

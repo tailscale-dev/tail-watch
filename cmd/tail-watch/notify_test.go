@@ -74,6 +74,56 @@ func TestSilentStartupAndSuppression(t *testing.T) {
 	}
 }
 
+func TestCollectorImpairmentNotifiesWithoutIncident(t *testing.T) {
+	t.Parallel()
+	page := testSink("page")
+	page.MinSeverity = SeverityPage
+	nyc := testSink("nyc")
+	nyc.Match.Sites = []string{"nyc"}
+	downs := testSink("downs")
+	downs.Events = []EventType{EventDown}
+	outside := testSink("outside")
+	h := newHarness(t, harnessOpts{
+		sinks:    []SinkConfig{page, nyc, downs, outside},
+		stateDir: "",
+		tags:     nil,
+		intake:   0,
+		scripts:  nil,
+		clock:    nil,
+	})
+	since := h.clock.Now()
+	h.clock.Advance(20 * time.Minute)
+	publishRoutes(h.n, dbRoute(SeverityPage, []int{0}, "", nil))
+	h.start(t)
+	const errText = "tailscaled state NeedsLogin; health warning login-state"
+	deps := []string{"nyc-nas", "nyc-router"}
+	h.n.collectorImpaired(since, errText, "NeedsLogin", []string{"login-state"}, deps)
+	h.n.collectorRecovered(since, errText, "NeedsLogin", []string{"login-state"}, deps)
+	if len(h.n.openIncidents()) != 0 {
+		t.Fatal("collector events opened an incident")
+	}
+	for _, name := range []string{"page", "nyc", "outside"} {
+		eventually(t, func() bool { return len(h.sinks[name].eventTypes(t)) == 2 })
+		got := h.sinks[name].eventTypes(t)
+		if got[0] != EventImpaired || got[1] != EventCollectorRecovered {
+			t.Fatalf("%s got %v", name, got)
+		}
+	}
+	if h.sinks["downs"].callCount() != 0 {
+		t.Fatal("a target.down sink received a collector event")
+	}
+	evs := deliveredEvents(t, h.sinks["page"])
+	if len(evs) != 2 || evs[0].Severity != SeverityPage || evs[0].Target != nil || evs[1].Severity != SeverityPage {
+		t.Fatalf("page events %+v", evs)
+	}
+	if evs[0].Error != errText || evs[1].DurationSeconds == nil || *evs[1].DurationSeconds != 20*60 {
+		t.Fatalf("payload error %q duration %v", evs[0].Error, evs[1].DurationSeconds)
+	}
+	if len(h.n.openIncidents()) != 0 {
+		t.Fatal("delivery opened an incident")
+	}
+}
+
 func TestCollectorStartedOnce(t *testing.T) {
 	t.Parallel()
 	h := newHarness(

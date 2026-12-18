@@ -97,6 +97,36 @@ func goldenCollector() CollectorInfo {
 	return CollectorInfo{Name: "monitor-nyc", TailscaleIP: "100.101.102.103"}
 }
 
+func collectorSince() time.Time {
+	return time.Date(2026, 4, 2, 14, 2, 11, 0, time.UTC)
+}
+
+func collectorImpairedSample() Event {
+	return newCollectorImpairedEvent(
+		"evt_01JAB3K9T6M4X2Q8R7N5W0YZCQ",
+		goldenCollector(),
+		collectorSince().Add(time.Minute),
+		collectorSince(),
+		"tailscaled state NeedsLogin; health warning login-state",
+		"NeedsLogin",
+		[]string{"login-state"},
+		[]string{"nyc-nas", "nyc-router"},
+	)
+}
+
+func collectorRecoveredSample() Event {
+	return newCollectorRecoveredEvent(
+		"evt_01JAB3K9T6M4X2Q8R7N5W0YZCR",
+		goldenCollector(),
+		collectorSince().Add(20*time.Minute),
+		collectorSince(),
+		"tailscaled state NeedsLogin; health warning login-state",
+		"NeedsLogin",
+		[]string{"login-state"},
+		[]string{"nyc-nas", "nyc-router"},
+	)
+}
+
 func goldenTransition() Transition {
 	at := time.Date(2026, 4, 2, 14, 2, 11, 0, time.UTC)
 	return Transition{
@@ -192,8 +222,10 @@ func TestPayloadGolden(t *testing.T) {
 			nil,
 			reasonRemoved,
 		),
-		"target.flapping":   newFlappingEvent("evt_01JAB3K9T6M4X2Q8R7N5W0YZCJ", goldenCollector(), flap),
-		"collector.started": newStartedEvent("evt_01JAB3K9T6M4X2Q8R7N5W0YZCK", goldenCollector(), tr.At),
+		"target.flapping":     newFlappingEvent("evt_01JAB3K9T6M4X2Q8R7N5W0YZCJ", goldenCollector(), flap),
+		"collector.started":   newStartedEvent("evt_01JAB3K9T6M4X2Q8R7N5W0YZCK", goldenCollector(), tr.At),
+		"collector.impaired":  collectorImpairedSample(),
+		"collector.recovered": collectorRecoveredSample(),
 		"test": newTestEvent(
 			"evt_01JAB3K9T6M4X2Q8R7N5W0YZCM",
 			CollectorInfo{Name: "monitor-nyc", TailscaleIP: ""},
@@ -245,6 +277,82 @@ func TestPayloadContract(t *testing.T) {
 	}
 	if m["version"].(float64) != 1 {
 		t.Fatal("version must be 1")
+	}
+}
+
+func TestCollectorPayloadFields(t *testing.T) {
+	t.Parallel()
+	impaired := decodeEventMap(t, collectorImpairedSample())
+	assertImpairedPayload(t, impaired)
+	assertRecoveredPayload(t, decodeEventMap(t, collectorRecoveredSample()), impaired)
+	assertUnreachablePayload(t)
+}
+
+func decodeEventMap(t *testing.T, ev Event) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(marshalEvent(t, ev), &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func assertImpairedPayload(t *testing.T, impaired map[string]any) {
+	t.Helper()
+	if _, ok := impaired["target"]; ok {
+		t.Fatal("collector.impaired must omit target")
+	}
+	if impaired["type"] != "collector.impaired" || impaired["severity"] != "page" {
+		t.Fatalf("impaired type/severity %v %v", impaired["type"], impaired["severity"])
+	}
+	if impaired["error"] != "tailscaled state NeedsLogin; health warning login-state" {
+		t.Fatalf("error %v", impaired["error"])
+	}
+	if _, ok := impaired["duration_seconds"]; ok {
+		t.Fatal("impaired must omit duration_seconds")
+	}
+	ts, ok := impaired["tailscaled"].(map[string]any)
+	if !ok || ts["state"] != "NeedsLogin" {
+		t.Fatalf("tailscaled %v", impaired["tailscaled"])
+	}
+	warns, ok := ts["warnings"].([]any)
+	if !ok || len(warns) != 1 || warns[0] != "login-state" {
+		t.Fatalf("warnings %v", ts["warnings"])
+	}
+	deps, ok := impaired["dependents"].([]any)
+	if !ok || len(deps) != 2 || deps[0] != "nyc-nas" || deps[1] != "nyc-router" {
+		t.Fatalf("dependents %v", impaired["dependents"])
+	}
+}
+
+func assertRecoveredPayload(t *testing.T, recovered, impaired map[string]any) {
+	t.Helper()
+	if recovered["type"] != "collector.recovered" || recovered["severity"] != "page" {
+		t.Fatalf("recovered type/severity %v %v", recovered["type"], recovered["severity"])
+	}
+	if recovered["since"] != impaired["since"] || recovered["error"] != impaired["error"] {
+		t.Fatal("recovered must repeat since and error")
+	}
+	if recovered["duration_seconds"] != float64(1200) {
+		t.Fatalf("duration_seconds %v", recovered["duration_seconds"])
+	}
+}
+
+func assertUnreachablePayload(t *testing.T) {
+	t.Helper()
+	unreach := newCollectorImpairedEvent(
+		"evt_U", goldenCollector(), collectorSince(), collectorSince(),
+		"LocalAPI unreachable", "Unreachable", nil, nil,
+	)
+	body := string(marshalEvent(t, unreach))
+	if !strings.Contains(body, `"warnings":[]`) || !strings.Contains(body, `"dependents":[]`) {
+		t.Fatalf("empty arrays encoded as null: %s", body)
+	}
+	if strings.Contains(body, `"target"`) {
+		t.Fatalf("unreachable payload has a target: %s", body)
+	}
+	if decodeEventMap(t, unreach)["error"] != "LocalAPI unreachable" {
+		t.Fatalf("unreachable error %v", decodeEventMap(t, unreach)["error"])
 	}
 }
 

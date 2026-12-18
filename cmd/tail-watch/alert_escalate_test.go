@@ -99,6 +99,92 @@ func TestEscalation(t *testing.T) {
 	})
 }
 
+func TestEscalationWhileCollectorImpaired(t *testing.T) {
+	t.Parallel()
+	target := alertTarget("web", warnTier)
+	al, _, tr := testAlerter(t, []*Target{target}, nil)
+	pass(al, target)
+	failTier(al, target, warnTier, layerService, 3)
+	tr.wait(t, 1)
+	al.SetCollectorImpaired(true)
+	failRefused(al, target, 3)
+	tr.expectQuiet(t, 1)
+	al.SetCollectorImpaired(false)
+	failRefused(al, target, 1)
+	tr.expectQuiet(t, 1)
+	failRefused(al, target, 1)
+	tr.expectQuiet(t, 1)
+	failRefused(al, target, 1)
+	got := tr.wait(t, 2)
+	esc := got[1]
+	if esc.From != StateDown || esc.To != StateDown || esc.Check != warnTier ||
+		esc.Failures != 3 || downSeverity(esc, nil) != SeverityPage {
+		t.Fatalf("escalation %+v", esc)
+	}
+}
+
+func TestLocalEscalationWhileCollectorImpaired(t *testing.T) {
+	t.Parallel()
+	target := alertTarget("disk", warnTier)
+	target.Network = NetworkLocal
+	al, _, tr := testAlerter(t, []*Target{target}, nil)
+	pass(al, target)
+	failTier(al, target, warnTier, layerService, 3)
+	got := tr.wait(t, 1)
+	if got[0].To != StateDown || got[0].Check != warnTier || downSeverity(got[0], nil) != SeverityWarn {
+		t.Fatalf("trip %+v severity %s", got[0], downSeverity(got[0], nil))
+	}
+	al.SetCollectorImpaired(true)
+	failRefused(al, target, 3)
+	got = tr.wait(t, 2)
+	if len(got) != 2 {
+		t.Fatalf("transitions = %d, want 2", len(got))
+	}
+	esc := got[1]
+	if esc.From != StateDown || esc.To != StateDown || esc.Check != warnTier ||
+		downSeverity(esc, nil) != SeverityPage {
+		t.Fatalf("escalation %+v severity %s", esc, downSeverity(esc, nil))
+	}
+}
+
+func TestInFlightFailureAfterImpairment(t *testing.T) {
+	t.Parallel()
+	target := alertTarget("web", warnTier)
+	target.FailThreshold = 1
+	al, _, tr := testAlerter(t, []*Target{target}, nil)
+	pass(al, target)
+	failTier(al, target, warnTier, layerService, 1)
+	got := tr.wait(t, 1)
+	if got[0].To != StateDown || got[0].Check != warnTier || downSeverity(got[0], nil) != SeverityWarn {
+		t.Fatalf("trip %+v severity %s", got[0], downSeverity(got[0], nil))
+	}
+	al.SetCollectorImpaired(true)
+	inflight := al.generation(target.Name)
+	al.SetCollectorImpaired(false)
+	stale := failClass(target, warnTier, layerService, time.Time{})
+	stale.Err = errors.New("connection refused")
+	stale.Generation = inflight
+	al.ObserveClassified(stale)
+	tr.expectQuiet(t, 1)
+	fresh := stale
+	fresh.Generation = al.generation(target.Name)
+	al.ObserveClassified(fresh)
+	got = tr.wait(t, 2)
+	esc := got[1]
+	if esc.From != StateDown || esc.To != StateDown || esc.Check != warnTier ||
+		downSeverity(esc, nil) != SeverityPage {
+		t.Fatalf("escalation %+v severity %s", esc, downSeverity(esc, nil))
+	}
+}
+
+func failRefused(al *alerter, target *Target, n int) {
+	for range n {
+		cl := failClass(target, warnTier, layerService, time.Time{})
+		cl.Err = errors.New("connection refused")
+		al.ObserveClassified(cl)
+	}
+}
+
 // A DOWN child at a warn tier whose reachability fails under a reachability
 // parent gets the grace a hold gives a target that is not yet down.
 func TestEscalationUnderParent(t *testing.T) {

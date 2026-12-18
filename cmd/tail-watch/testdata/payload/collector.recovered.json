@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "id": "evt_01JAB3K9T6M4X2Q8R7N5W0YZCR",
+  "type": "collector.recovered",
+  "severity": "page",
+  "time": "2026-04-02T14:22:11Z",
+  "collector": {
+    "name": "monitor-nyc",
+    "tailscale_ip": "100.101.102.103"
+  },
+  "error": "tailscaled state NeedsLogin; health warning login-state",
+  "since": "2026-04-02T14:02:11Z",
+  "dependents": [
+    "nyc-nas",
+    "nyc-router"
+  ],
+  "duration_seconds": 1200,
+  "tailscaled": {
+    "state": "NeedsLogin",
+    "warnings": [
+      "login-state"
+    ]
+  }
+}

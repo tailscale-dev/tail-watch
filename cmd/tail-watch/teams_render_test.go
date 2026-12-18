@@ -142,6 +142,7 @@ var teamsHeadlineColors = map[string]string{
 	"down": "attention", "escape": "attention", "long-error": "attention", "route-mention": "attention",
 	"router-14-deps": "attention", "status-link": "attention",
 	"recovered": "good", "escalated": "warning", "flapping": "warning", "started": "default", "test": "default",
+	"collector-impaired": "attention", "collector-recovered": "good",
 }
 
 // TestTeamsCardRender renders every golden card in Chromium the way the

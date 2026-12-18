@@ -28,6 +28,54 @@ func (a *alerter) UpdateParents(parents map[string]string) error {
 	return nil
 }
 
+// SetCollectorImpaired pulls non-local targets under the collector while on,
+// and releases them when it clears. It returns the names released this call.
+func (a *alerter) SetCollectorImpaired(on bool) []string {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	if a.collectorImpaired == on {
+		a.mu.Unlock()
+		return nil
+	}
+	a.collectorImpaired = on
+	if !on {
+		a.resetImpairedDownLocked()
+	}
+	_, released := a.syncTopology()
+	a.finishFalls()
+	extra := append([]string{}, a.pendingOut...)
+	a.pendingOut = nil
+	a.mu.Unlock()
+	a.fireRechecks(append(released, extra...))
+	return released
+}
+
+// CollectorHeld lists non-local targets in SUPPRESSED while the collector is
+// impaired. It is nil when the collector is healthy or none are held.
+func (a *alerter) CollectorHeld() []string {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.collectorImpaired {
+		return nil
+	}
+	var names []string
+	for name, ts := range a.targets {
+		if ts.state == StateSuppressed && ts.target.Network != NetworkLocal {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	slices.Sort(names)
+	return names
+}
+
 func errCycle(path string) error {
 	return &cycleError{path: path}
 }
@@ -49,6 +97,10 @@ func (a *alerter) suppressor(name string) bool {
 }
 
 func (a *alerter) ancestorDown(name string) bool {
+	subject := a.targets[name]
+	if subject != nil && a.collectorImpaired && subject.target.Network != NetworkLocal {
+		return true
+	}
 	seen := map[string]bool{}
 	for {
 		parent := a.parents[name]
@@ -60,11 +112,33 @@ func (a *alerter) ancestorDown(name string) bool {
 		if ps == nil {
 			return false
 		}
+		// Collector impairment parks non-local ancestors in SUPPRESSED.
+		// A local target walks through that hold to a real outage above it.
+		if a.collectorHoldOnly(subject, ps) {
+			name = parent
+			continue
+		}
 		if ps.state == StateDown || (ps.state == StateSuppressed && !ps.releasing) {
 			return true
 		}
 		name = parent
 	}
+}
+
+func (a *alerter) collectorHoldOnly(subject, ancestor *targetState) bool {
+	if subject == nil || subject.target.Network != NetworkLocal {
+		return false
+	}
+	if ancestor.target.Network == NetworkLocal || ancestor.state != StateSuppressed {
+		return false
+	}
+	if a.collectorImpaired {
+		return true
+	}
+	// SetCollectorImpaired(false) clears the flag before syncing. A non-local
+	// parent still SUPPRESSED, with no outage of its own, is that hold
+	// releasing; counting it pulls the local child onto the released list.
+	return !a.ancestorDown(ancestor.target.Name)
 }
 
 func canPull(ts *targetState) bool {

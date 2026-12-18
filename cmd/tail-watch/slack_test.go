@@ -112,6 +112,8 @@ func TestSlackGolden(t *testing.T) {
 		"router-14-deps":      renderJSON(t, []Event{routerDown}, slackSinkCfg(nil)),
 		"warn-with-mention":   renderJSON(t, []Event{warnDown}, mention),
 		"down-status-link":    renderJSON(t, []Event{down}, linked),
+		"collector-impaired":  renderJSON(t, []Event{collectorImpairedSample()}, slackSinkCfg(nil)),
+		"collector-recovered": renderJSON(t, []Event{collectorRecoveredSample()}, slackSinkCfg(nil)),
 		"down-route-mention":  renderMentions(t, []Event{down, warnDown}, mention, []string{"<!subteam^S0DB>", ""}),
 		"recovered-removed": renderJSON(
 			t,
@@ -148,6 +150,49 @@ func TestSlackGolden(t *testing.T) {
 	for name, raw := range cases {
 		assertGolden(t, filepath.Join("testdata", "slack", name+".json"), raw)
 	}
+}
+
+func TestSlackCollectorImpairment(t *testing.T) {
+	t.Parallel()
+	impaired := renderSlack([]Event{collectorImpairedSample()}, slackSinkCfg(nil), goldenCollector(), nil).Text
+	wantHead := ":red_circle: IMPAIRED tail-watch on monitor-nyc: tailscaled state NeedsLogin; health warning login-state"
+	if !strings.HasPrefix(impaired, wantHead) {
+		t.Fatalf("impaired text %q", impaired)
+	}
+	if !strings.Contains(impaired, "since 14:02 UTC") ||
+		!strings.Contains(impaired, "2 targets suppressed: nyc-nas, nyc-router") {
+		t.Fatalf("impaired details %q", impaired)
+	}
+	recovered := renderSlack([]Event{collectorRecoveredSample()}, slackSinkCfg(nil), goldenCollector(), nil).Text
+	if !strings.HasPrefix(recovered, ":large_green_circle: RECOVERED tail-watch on monitor-nyc after 20m") {
+		t.Fatalf("recovered text %q", recovered)
+	}
+	if !strings.Contains(recovered, "2 targets rechecked: nyc-nas, nyc-router") {
+		t.Fatalf("recovered details %q", recovered)
+	}
+	if strings.Contains(recovered, "NeedsLogin") || strings.Contains(recovered, "since ") {
+		t.Fatalf("recovered repeats the impairment: %q", recovered)
+	}
+
+	many := collectorImpairedSample()
+	many.Error = "tailscaled state Stopped"
+	many.Dependents = depsPtr(numberedDeps(14))
+	text := renderSlack([]Event{many}, slackSinkCfg(nil), goldenCollector(), nil).Text
+	if !strings.HasPrefix(text, ":red_circle: IMPAIRED tail-watch on monitor-nyc: tailscaled state Stopped") {
+		t.Fatalf("stopped text %q", text)
+	}
+	if !strings.Contains(text, "14 targets suppressed") || !strings.Contains(text, "dep-10") ||
+		strings.Contains(text, "dep-11") {
+		t.Fatalf("14 names %q", text)
+	}
+}
+
+func numberedDeps(n int) []string {
+	deps := make([]string, n)
+	for i := range deps {
+		deps[i] = fmt.Sprintf("dep-%02d", i+1)
+	}
+	return deps
 }
 
 func TestSlackMessageContent(t *testing.T) {

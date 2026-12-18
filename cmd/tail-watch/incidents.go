@@ -116,25 +116,27 @@ func (u *unit) key() string { return unitKey(u.Sink, u.ID) }
 // book is the notifier's authoritative in-memory state. It is guarded by the
 // notifier mutex; a snapshot of it is what queue.go persists.
 type book struct {
-	log       *slog.Logger
-	m         *notifyMetrics
-	sinks     map[string]SinkConfig
-	incidents map[string]*incident
-	open      map[string]string
-	queues    map[string]*memQueue
-	units     map[string]*unit
-	nextSeq   uint64
+	log        *slog.Logger
+	m          *notifyMetrics
+	sinks      map[string]SinkConfig
+	incidents  map[string]*incident
+	open       map[string]string
+	queues     map[string]*memQueue
+	units      map[string]*unit
+	nextSeq    uint64
+	impairment *announcedImpairment
 }
 
 func newBook(log *slog.Logger, m *notifyMetrics, sinks []SinkConfig) *book {
 	b := &book{
 		log: log, m: m,
-		sinks:     map[string]SinkConfig{},
-		incidents: map[string]*incident{},
-		open:      map[string]string{},
-		queues:    map[string]*memQueue{},
-		units:     map[string]*unit{},
-		nextSeq:   1,
+		sinks:      map[string]SinkConfig{},
+		incidents:  map[string]*incident{},
+		open:       map[string]string{},
+		queues:     map[string]*memQueue{},
+		units:      map[string]*unit{},
+		nextSeq:    1,
+		impairment: nil,
 	}
 	for _, s := range sinks {
 		b.sinks[s.Name] = s
@@ -174,28 +176,31 @@ func (b *book) refreshQueueLen(sink string) {
 }
 
 // push queues it for sink, dropping the oldest unattempted event when the
-// queue is full. An attempted event is in flight and is never a victim.
-func (b *book) push(sink string, it *queued) {
+// queue is full. An attempted event is in flight and is never a victim. It
+// reports whether it inserted it: a nil queue, a full queue of in-flight
+// events, and a recovery that is no longer pending insert nothing.
+func (b *book) push(sink string, it *queued) bool {
 	q := b.queues[sink]
 	if q == nil {
-		return
+		return false
 	}
 	for q.Len() >= q.limit {
 		victim := q.oldestPending()
 		if victim == nil {
 			b.dropItem(sink, it, reasonQueueFull)
-			return
+			return false
 		}
 		q.Remove(victim.Seq)
 		b.dropItem(sink, victim, reasonQueueFull)
 	}
 	if it.Event.Type == EventRecovered {
 		if _, d := b.delivery(it, sink); d == nil || d.Rec != phasePending {
-			return
+			return false
 		}
 	}
 	q.push(it)
 	b.refreshQueueLen(sink)
+	return true
 }
 
 // openIncident records a new outage and queues its down event for sinks.
@@ -277,7 +282,7 @@ func (b *book) beginUnit(sink, id string, items []*queued, body []byte) *unit {
 			continue
 		}
 		switch it.Event.Type {
-		case EventFlapping, EventDegraded, EventStarted, EventTest:
+		case EventFlapping, EventDegraded, EventStarted, EventImpaired, EventCollectorRecovered, EventTest:
 			// carries no incident delivery state
 		case EventDown:
 			d.Down, d.DownTried = phaseAttempted, true
@@ -315,7 +320,7 @@ func (b *book) ackUnit(u *unit, now time.Time) {
 			continue
 		}
 		switch it.Event.Type {
-		case EventFlapping, EventDegraded, EventStarted, EventTest:
+		case EventFlapping, EventDegraded, EventStarted, EventImpaired, EventCollectorRecovered, EventTest:
 			// carries no incident delivery state
 		case EventDown:
 			d.Down = phaseAcked
@@ -363,7 +368,7 @@ func (b *book) dropItem(sink string, it *queued, reason string) {
 		return
 	}
 	switch it.Event.Type {
-	case EventFlapping, EventDegraded, EventStarted, EventTest:
+	case EventFlapping, EventDegraded, EventStarted, EventImpaired, EventCollectorRecovered, EventTest:
 		// carries no incident delivery state
 	case EventDown:
 		d.Down = phaseDropped

@@ -1,0 +1,21 @@
+{
+  "text": ":red_circle: IMPAIRED tail-watch on monitor-nyc: tailscaled state NeedsLogin; health warning login-state\nsince 14:02 UTC\n2 targets suppressed: nyc-nas, nyc-router",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": ":red_circle: IMPAIRED tail-watch on monitor-nyc: tailscaled state NeedsLogin; health warning login-state\nsince 14:02 UTC\n2 targets suppressed: nyc-nas, nyc-router"
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "monitor-nyc · 2026-04-02 14:03 UTC"
+        }
+      ]
+    }
+  ]
+}

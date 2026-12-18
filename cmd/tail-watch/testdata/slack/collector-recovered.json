@@ -1,0 +1,21 @@
+{
+  "text": ":large_green_circle: RECOVERED tail-watch on monitor-nyc after 20m\n2 targets rechecked: nyc-nas, nyc-router",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": ":large_green_circle: RECOVERED tail-watch on monitor-nyc after 20m\n2 targets rechecked: nyc-nas, nyc-router"
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "monitor-nyc · 2026-04-02 14:22 UTC"
+        }
+      ]
+    }
+  ]
+}

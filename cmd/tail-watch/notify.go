@@ -580,14 +580,19 @@ func (n *notifier) enqueueLocked(ev Event) {
 	n.enqueueOn(ev, "")
 }
 
-// enqueueOn queues ev for the sinks that accept it on route.
-func (n *notifier) enqueueOn(ev Event, route string) {
+// enqueueOn queues ev for the sinks that accept it on route and returns how
+// many queues it inserted the event into.
+func (n *notifier) enqueueOn(ev Event, route string) int {
 	names, _ := n.routeLocked(ev, route)
+	inserted := 0
 	for _, name := range names {
-		n.b.push(name, &queued{
+		if n.b.push(name, &queued{
 			Seq: n.b.seq(), IncidentID: "", Event: ev, Attempted: false, UnitID: "", Mention: "",
-		})
+		}) {
+			inserted++
+		}
 	}
+	return inserted
 }
 
 func (n *notifier) watchFirstRound(ctx context.Context) {
@@ -604,6 +609,60 @@ func (n *notifier) watchFirstRound(ctx context.Context) {
 		return
 	}
 	n.enqueueLocked(newStartedEvent(id, n.cfg.Collector, n.clock.Now()))
+	n.commitLocked()
+	n.wakeLocked()
+}
+
+// collectorImpaired enqueues one collector.impaired event and, when a sink
+// queued it, records the impairment until collector.recovered. The event has
+// no target, so it opens no incident and routes and match do not apply.
+func (n *notifier) collectorImpaired(since time.Time, errText, state string, warnings, deps []string) {
+	n.enqueueCollector(func(id string, at time.Time) Event {
+		return newCollectorImpairedEvent(id, n.cfg.Collector, at, since, errText, state, warnings, deps)
+	}, func(queued int) {
+		if queued == 0 {
+			return
+		}
+		n.b.impairment = &announcedImpairment{
+			Since: since, Error: errText, State: state, Warnings: slices.Clone(warnings),
+			Collector: n.cfg.Collector.Name,
+		}
+	})
+}
+
+// collectorRecovered enqueues the collector.recovered that ends an announced
+// impairment and clears the record in the same commit, including when no sink
+// accepts the event. A stored name is the one collector.impaired was sent
+// under, so a restart under a new name still resolves that alert; the rest of
+// the collector identity stays current. An empty name is a record from before
+// the field existed and uses the current name. An impairment this run
+// announced stored the current name.
+func (n *notifier) collectorRecovered(since time.Time, errText, state string, warnings, deps []string) {
+	n.enqueueCollector(func(id string, at time.Time) Event {
+		col := n.cfg.Collector
+		if n.b.impairment != nil && n.b.impairment.Collector != "" {
+			col.Name = n.b.impairment.Collector
+		}
+		return newCollectorRecoveredEvent(id, col, at, since, errText, state, warnings, deps)
+	}, func(int) { n.b.impairment = nil })
+}
+
+// restoredImpairment returns the announced impairment loaded from state, or nil.
+func (n *notifier) restoredImpairment() *announcedImpairment {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.b.impairment.clone()
+}
+
+func (n *notifier) enqueueCollector(build func(id string, at time.Time) Event, update func(queued int)) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	id, ok := n.newIDLocked(prefixEvent)
+	if !ok {
+		return
+	}
+	queued := n.enqueueOn(build(id, n.clock.Now()), "")
+	update(queued)
 	n.commitLocked()
 	n.wakeLocked()
 }

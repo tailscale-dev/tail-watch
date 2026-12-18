@@ -50,6 +50,9 @@ type app struct {
 	socket string
 	listen string
 	ui     bool
+	// once is true for --once. That command still builds an alerter, so the
+	// collector health watch reads this flag on its own.
+	once bool
 	// dynamic holds the entries read from targets.json when the UI is on.
 	dynamic []dynamicTarget
 	// uiRoutes holds the entries read from routes.json when the UI is on.
@@ -122,6 +125,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		socket: socket,
 		listen: cfg.ListenAddr(*flags.listen),
 		ui:     ui,
+		once:   false,
 
 		dynamic:  nil,
 		uiRoutes: nil,
@@ -162,6 +166,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if *flags.once {
+		a.once = true
 		return a.runOnce()
 	}
 	if notifyErr := a.buildNotifier(); notifyErr != nil {
@@ -509,12 +514,72 @@ func (a *app) startCollectors(ctx context.Context, p *prober.Prober) *runtimeReg
 	if !a.cfg.Collector.LocalOnly {
 		go a.learner.run(ctx)
 	}
-	for _, t := range targets {
-		if addErr := reg.AddTarget(t); addErr != nil && a.log != nil {
-			a.log.ErrorContext(ctx, "add target", "target", t.Name, "err", addErr)
+	var ready <-chan struct{}
+	if !a.cfg.Collector.LocalOnly && !a.once {
+		var notify healthNotifier
+		var restored *announcedImpairment
+		if a.notify != nil {
+			notify = a.notify
+			restored = a.notify.restoredImpairment()
 		}
+		health := newSelfHealth(selfHealthConfig{
+			Log:        a.log,
+			Clock:      a.clock,
+			Watch:      a.watchBus,
+			Alerter:    a.alerts,
+			Notifier:   notify,
+			Registerer: a.metricRegisterer(),
+			Restored:   restored,
+		})
+		ready = health.ready
+		go health.run(ctx)
 	}
+	a.scheduleStartup(ctx, reg, targets, ready)
 	return reg
+}
+
+// scheduleStartup starts every probe at once when ready is nil. Otherwise it
+// starts network: local probes, waits for the health watch, then starts the
+// rest. ready is nil when the watch is not running.
+func (a *app) scheduleStartup(ctx context.Context, reg *runtimeRegistry, targets []*Target, ready <-chan struct{}) {
+	if ready == nil {
+		for _, t := range targets {
+			a.addStartupTarget(ctx, reg, t)
+		}
+		return
+	}
+	var tailnet []*Target
+	for _, t := range targets {
+		if t != nil && t.Network == NetworkLocal {
+			a.addStartupTarget(ctx, reg, t)
+			continue
+		}
+		tailnet = append(tailnet, t)
+	}
+	a.waitSelfHealth(ctx, ready)
+	for _, t := range tailnet {
+		a.addStartupTarget(ctx, reg, t)
+	}
+}
+
+func (a *app) addStartupTarget(ctx context.Context, reg *runtimeRegistry, t *Target) {
+	if addErr := reg.AddTarget(t); addErr != nil && a.log != nil {
+		a.log.ErrorContext(ctx, "add target", "target", t.Name, "err", addErr)
+	}
+}
+
+func (a *app) waitSelfHealth(ctx context.Context, ready <-chan struct{}) {
+	clock := a.clock
+	if clock == nil {
+		clock = tstime.StdClock{}
+	}
+	timer, ch := clock.NewTimer(selfHealthStartWait)
+	defer timer.Stop()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+	case <-ch:
+	}
 }
 
 // targetNames is the set of names that count as configured for restoreOpen:

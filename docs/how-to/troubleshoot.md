@@ -49,6 +49,16 @@ print to stderr and exit 1; log lines are JSON on stderr.
 | `DNS SERVFAIL for <name> (<type>)` | The resolver, or an upstream it asked, failed the lookup. tailscaled also answers this for an unknown name in the tailnet's MagicDNS domain, and for a split-DNS name when the collector node does not accept tailnet DNS | Check that resolver and the upstream it forwards to. For tailscaled, turn on `--accept-dns` (`TS_ACCEPT_DNS=true`). See [Checks](../reference/checks.md) |
 | `DNS <type> for <name> is ...; want ...` | The name resolved, and none of the addresses is the one the check requires | Update the record or the expected address |
 
+## The collector's own tailscaled
+
+These lines are JSON on stderr. `reasons` is the same text as the event
+`error`. See [Alert state](../explanation/alert-state.md).
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `"msg":"collector impaired"` at warn, with `reasons` | The collector's tailscaled is unreachable, not `Running`, or reporting an impairing health warning. Tailnet targets are suppressed. A `collector.impaired` alert follows only if this lasts one minute | Read `reasons`. Run `tailscale up` when the state is logged out or stopped. Restore the LocalAPI socket when the reason is `LocalAPI unreachable`. A restart that finishes within a minute sends no alert |
+| `"msg":"collector recovered"` at info, with `duration` and `released` | The impairing conditions have been clear for 30 seconds. `released` is how many targets were handed back for a recheck | Nothing, unless a target is still failing. That target alerts on its own after `fail_threshold` new failures |
+
 ## A sink did not get an event
 
 A sink receives an event only when it is a candidate and its own filters
@@ -63,7 +73,7 @@ monitor form's preview names the reason for each sink.
 | `match.sites`, `match.targets`, or `match.tags` | The target's site, name, or tailnet tags do not match. A target with no tags never matches a `match.tags` filter. |
 | `missing_sink` | The route names a sink the config no longer defines. The remaining sinks still receive the event. |
 | The recovery went to a different sink | A recovery goes to the sinks that received its down. Editing the route during the incident changes the next down, not this recovery. |
-| `collector.started` or `notify-test` ignored the route | Those events are not routed. `test` also bypasses sink filters. |
+| `collector.started`, `collector.impaired`, `collector.recovered` or `notify-test` ignored the route | Those events have no target, so they are not routed and they ignore `match`. `test` also bypasses `events` and `min_severity`. The two collector health events still honor both. |
 
 ## Validate before you restart
 

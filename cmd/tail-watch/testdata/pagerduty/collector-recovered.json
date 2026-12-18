@@ -1,0 +1,4 @@
+{
+  "event_action": "resolve",
+  "dedup_key": "tail-watch-collector:monitor-nyc"
+}

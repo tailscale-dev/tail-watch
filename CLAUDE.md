@@ -86,6 +86,31 @@
   rejecting `local`, `local_only`, and literal non-Tailscale IPs, classifying as
   `unrouted` on missing peer and `control` otherwise, and applying `severityFor`
   only to unexpired keys inside the window.
+- `selfhealth.go` is a separate IPN bus watch for this collector's own
+  tailscaled (`NotifyInitialState|NotifyInitialHealthState` only). It does not
+  disconnect when the state is not `Running`. Effective impairment calls
+  `alerter.SetCollectorImpaired`; the notifier hears it only after a minute.
+  The watch is not started with `collector.local_only` or `--once`. When it
+  starts, `network: local` targets are scheduled immediately and tailnet
+  targets wait for the first message or connection error, at most 5 seconds
+  (`selfHealthStartWait` on `a.clock`). A sink whose `events` list omits
+  `collector.impaired` and `collector.recovered` hears nothing while tailnet
+  targets are held in `SUPPRESSED`. The impairment is written to
+  `notification-state.json` only when a sink queued `collector.impaired`.
+  `collector.recovered` clears that record even when no sink accepts it. A
+  restart restores a recorded impairment already announced, with the alerter
+  flag set before targets are scheduled. The record's `collector` name is what
+  the restored `collector.recovered` uses; an empty name falls back to the
+  current collector. `nextDue` applies an overdue settle before the announce,
+  and equal deadlines announce first. `apply` and `markUnreachable` run those
+  deadlines (`dueLocked`) before absorbing a new note, so a bus notification
+  cannot cancel an overdue settle whose callback has not taken `emit`.
+  A connected session of at least
+  `selfHealthBackoffMax` resets reconnect backoff. `markUnreachable` closes the
+  startup ready channel, so a connection error releases tailnet probes at once.
+  Silences withhold only a target's own events, so collector events bypass
+  them; `impair_silence_test.go` pins how a silence and an impairment end in
+  either order.
 - Escalation: while `DOWN`, a check at its threshold whose latest failure outranks the
   trip emits `DOWN -> DOWN` (`alerter.escalate`, the tripping check included). The
   notifier maps a down with an open incident to `mapEscalate`; `escalateLocked` closes the
@@ -114,6 +139,8 @@
   `recheck.go` runs at most
   eight immediate rechecks. `Result.Generation` is the per-target release
   counter; `execute` stamps the value from when the check acquired its lock.
+  `resetImpairedDownLocked` assigns `a.newGeneration()`, as `beginRelease` does,
+  so a check that started during the impairment is stale after recovery.
 - Notifications: `event.go` (payload, ids, transition mapping, routing),
   `incidents.go` (incident and per-sink delivery state, `restoreOpen`), `queue.go`
   (bounded queues, atomic `notification-state.json`, startup replay), `notify.go` (the

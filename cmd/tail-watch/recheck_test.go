@@ -63,6 +63,7 @@ func TestInFlightTimeoutUsesStartGeneration(t *testing.T) {
 	pass(al, child)
 	app := &app{
 		ui:       false,
+		once:     false,
 		dynamic:  nil,
 		uiRoutes: nil,
 		silences: nil,
