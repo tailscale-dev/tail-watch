@@ -58,10 +58,11 @@ a service problem would send you to the wrong team.
    blocks UDP, a node whose tailscaled has hung, or a path that flaps.
 4. If the tunnel works, the failure is on the far side of the handling node.
    When the device gave evidence that it is alive, the layer is `service`. A
-   refused TCP connection, an HTTP status or body mismatch, and a TLS error
-   are all answers, just not the answer the check wanted. A timed-out check
-   is ambiguous, so tail-watch also sends one ICMP echo to the device. If
-   the echo succeeds, the host is up and the layer is `service`.
+   refused TCP connection, an HTTP status or body mismatch, a TLS error, and a
+   DNS answer are all answers, just not the answer the check wanted. A
+   timed-out check is ambiguous, so tail-watch also sends one ICMP echo to
+   the device. If the echo succeeds, the host is up and the layer is
+   `service`.
 5. If the tunnel works and the device gives no sign of life, the layer is
    `lan`. The path into the site is fine and the device is not on it.
 
@@ -82,6 +83,19 @@ LocalAPI rather than probing the data plane, so tail-watch sends no supplemental
 disco ping or ICMP echo. When no peer matches the target address, the layer is
 `unrouted`. Otherwise (an expiring or expired key, or an unreadable tailscaled
 status), the layer is `control`.
+
+### Failed `dns:` checks
+
+A DNS response means the resolver answered, the way a refused TCP connection
+means the device answered. `NXDOMAIN`, `SERVFAIL`, an empty or wrong answer, and
+a response that cannot be parsed are `service` once the tunnel is known to
+work, and no ICMP echo is sent. A timeout follows the order above.
+
+A `dns:` check on `100.100.100.100` or `fd7a:115c:a1e0::53` asks tailscaled on
+the collector, so there is no peer path to test. Those failures are `service`,
+and tail-watch sends neither a disco ping nor an ICMP echo. Other check kinds
+on that address stay as they were. The error texts are in
+[Checks](../reference/checks.md).
 
 ### Local targets
 

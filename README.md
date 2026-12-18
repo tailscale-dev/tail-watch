@@ -16,10 +16,10 @@ suppressed NAS shown as "behind nyc-router"](docs/images/monitor-ui-list.png)
 
 ## What you get
 
-- **Six checks.** `icmp`, `tcp`, `http` (with optional body match), `tsping`, `tls`
-  (certificate expiry) and `key-expiry` (node key expiry). `tls` and `key-expiry`
-  support custom warning windows and severities; every check runs on its target's
-  interval and timeout.
+- **Seven checks.** `icmp`, `tcp`, `http` (with optional body match), `tsping`, `tls`
+  (certificate expiry), `key-expiry` (node key expiry) and `dns` (lookup at the
+  target). `tls` and `key-expiry` support custom warning windows and severities;
+  every check runs on its target's interval and timeout.
 - **A named failure layer.** Every failed check is labeled `unrouted`, `control`,
   `tunnel`, `lan` or `service`, so the alert starts the diagnosis.
 - **Router-aware alerts.** tail-watch learns which subnet router a LAN target depends

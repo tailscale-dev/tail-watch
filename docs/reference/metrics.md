@@ -13,7 +13,7 @@ added and removed when the target is removed. Labels on every series:
 | Label | Value |
 | --- | --- |
 | `name` | `<target>/<check>`, such as `nyc-nas/tcp:445`. |
-| `class` | Check kind: `icmp`, `tcp`, `http`, `tsping`, `tls`, or `key-expiry`. |
+| `class` | Check kind: `icmp`, `tcp`, `http`, `tsping`, `tls`, `key-expiry`, or `dns`. |
 | `target` | Target name. |
 | `check` | Check string as configured, such as `tcp:445`. |
 | `site` | Target `site`, empty when unset. |

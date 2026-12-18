@@ -32,6 +32,7 @@ const (
 	checkTSPing    = "tsping"
 	checkTLS       = "tls"
 	checkKeyExpiry = "key-expiry"
+	checkDNS       = "dns"
 	httpBodyLimit  = 1 << 20
 	httpExcerpt    = 300
 	statusCacheTTL = 30 * time.Second
@@ -69,7 +70,7 @@ func parsePort(portStr, kind string) (int, error) {
 // knownCheckKinds lists every check kind parseCheck accepts, in the order the
 // docs present them. A check string's kind is the text before its first colon.
 func knownCheckKinds() []string {
-	return []string{checkICMP, checkTCP, checkHTTP, checkTSPing, checkTLS, checkKeyExpiry}
+	return []string{checkICMP, checkTCP, checkHTTP, checkTSPing, checkTLS, checkKeyExpiry, checkDNS}
 }
 
 func parseCheck(s string) (check, error) {
@@ -104,6 +105,8 @@ func parseCheck(s string) (check, error) {
 			return nil, fmt.Errorf("invalid HTTP URL %q", urlPart)
 		}
 		return httpCheck{raw: s, url: urlPart, host: u.Hostname(), text: text, match: hasText}, nil
+	case strings.HasPrefix(s, "dns:"):
+		return parseDNSCheck(strings.TrimPrefix(s, "dns:"))
 	default:
 		return nil, fmt.Errorf("unknown check type %q", s)
 	}
@@ -246,13 +249,16 @@ func (c tlsCheck) Kind() string { return checkTLS }
 // check is its port and effective window: tls:443, tls:443|7d and
 // tls:443|168h probe alike, and two severities on one port and window always
 // fail together. key-expiry shares the same effective-window normalization.
-// Every other check is its string.
+// A dns: check is its lower-case name, upper-case type and canonical
+// expected address. Every other check is its string.
 func probeKey(c check) string {
 	switch c := c.(type) {
 	case tlsCheck:
 		return fmt.Sprintf("tls:%d|%s", c.port, c.expiryWindow())
 	case keyExpiryCheck:
 		return fmt.Sprintf("key-expiry:%s", c.expiryWindow())
+	case dnsCheck:
+		return c.identity()
 	default:
 		return c.String()
 	}

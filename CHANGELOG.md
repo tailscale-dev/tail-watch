@@ -6,6 +6,11 @@
 
 ### Added
 
+- `dns:<name>[|<type>[|<expect>]]` looks a name up at the target, which is the
+  resolver (`A` or `AAAA`, default `A`). An expected address must be one of the
+  answers. `100.100.100.100` or `fd7a:115c:a1e0::53` asks tailscaled, including
+  split DNS when the node accepts tailnet DNS. The monitor UI has a DNS lookup
+  row. See [Checks](docs/reference/checks.md).
 - A `pagerduty` sink opens a PagerDuty alert through the Events API v2 on
   `target.down` and resolves it on `target.recovered`, with `dedup_key`
   `<target>/<check>`. The integration key comes from `routing_key_env`,

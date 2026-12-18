@@ -13,6 +13,7 @@ burst.
 | Tailscale ping | `tsping` | tailscaled reports a disco pong. |
 | TLS certificate | `tls:<port>`, `tls:<port>\|<window>` or `tls:<port>\|<window>\|<severity>` | The handshake succeeds and the leaf expires no sooner than `<window>` from now (7 days by default). |
 | Node key expiry | `key-expiry`, `key-expiry:<window>` or `key-expiry:<window>\|<severity>` | The matching tailnet peer has no expiry or expires no sooner than `<window>` from now (7 days by default). |
+| DNS lookup | `dns:<name>`, `dns:<name>\|<type>` or `dns:<name>\|<type>\|<expect>` | The resolver at `addr` returns the record (`A` by default), and `<expect>` when it is set. |
 
 The same check string cannot appear twice in one target. Every check that fails
 gets a failure layer; see [Failure layers](../explanation/failure-layers.md).
@@ -26,7 +27,8 @@ declares the intended path:
   `addr` is a literal non-Tailscale IP is a remote subnet and needs accepted
   routes at startup.
 - `local`: the host's ordinary route. `tsping` and `key-expiry` are rejected on a
-  `local` target.
+  `local` target. A `dns:` check on the Tailscale resolver address is rejected
+  there too; the loader messages are in [Configuration](config.md).
 
 See [Monitor remote subnets and local LANs](../how-to/remote-subnets.md).
 
@@ -168,6 +170,54 @@ router's `tsping`-only target. A router target only serves as a learned
 suppression parent when `tsping` is its only check, so adding `key-expiry`
 to that target causes dependency learning to create an extra implicit `tsping`
 target.
+
+## `dns:`
+
+Looks up a name at the target. The target's address is the resolver, on port 53.
+The check sends the query over UDP and repeats it over TCP when the answer is
+truncated.
+
+`dns:<name>` asks for an `A` record. The name may end in a dot but not start
+with one, and each label is 1 to 63 bytes. `dns:<name>|<type>` sets the type to
+`A` or `AAAA` (either case). `dns:<name>|<type>|<expect>` also requires one
+answer to equal that address. An `A` expected address must be IPv4 (not
+IPv4-mapped IPv6), and an `AAAA` one IPv6 without a zone. Two checks are
+duplicates when they ask for the same name, type and address, ignoring case and
+a trailing dot.
+
+The address picks which resolver answers:
+
+- `100.100.100.100` or `fd7a:115c:a1e0::53` asks tailscaled. MagicDNS names come
+  from the netmap. Split-DNS names are forwarded only when the collector node
+  accepts tailnet DNS (`--accept-dns`, or `TS_ACCEPT_DNS=true`). An unknown
+  name in the tailnet's MagicDNS domain, and a split-DNS name when the node
+  does not accept tailnet DNS, answer `SERVFAIL` from tailscaled (measured on
+  tailscale 1.106.4), not `NXDOMAIN`. The check queries that address rather
+  than LocalAPI `dns-query`, which needs write access the collector does not
+  have. See [Roadmap](../../ROADMAP.md).
+- Any other address is that host's DNS server. A server on a LAN behind a
+  subnet router is an ordinary remote target, so a down router suppresses it.
+  See [Failure layers](../explanation/failure-layers.md).
+
+The collector's grant must allow `udp:53` and `tcp:53` to the resolver. That
+is not needed for `100.100.100.100`, which is local to tailscaled. See
+[ACLs](../how-to/acls.md).
+
+The check passes when the response code is `NOERROR`, the answer section has a
+record of the asked type, and, when an expected address is set, one of those
+records is that address. A CNAME chain passes when a later record has the type.
+
+| Result | Detail |
+| --- | --- |
+| Fail | `DNS NXDOMAIN for <name> (A)`, and the same shape for `SERVFAIL`, `REFUSED`, `FORMERR`, `NOTIMP`, or `RCODE <n>`, including an error reply that leaves out the question. |
+| Fail | `DNS no A record for <name>` when the code is `NOERROR` and that type is absent. The type in the text is the one asked for. |
+| Fail | `DNS A for <name> is 10.0.0.9, 10.0.0.10; want 10.0.0.5` when records came back and none is the expected address. |
+| Fail | `DNS bad response from <addr> for <name> (<type>): ...` when the packet that matches the query cannot be parsed. |
+| Fail | `timeout: ...` when no answer arrives, or an error containing `connection refused` when the port is closed. |
+
+A `dns:` check on the Tailscale resolver address is rejected for
+`network: local` and under `collector.local_only`. A resolver on any other
+address is allowed in both. See [Configuration](config.md).
 
 ## Parent rules
 
