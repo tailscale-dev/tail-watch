@@ -12,17 +12,18 @@ import (
 
 func checkRow(typ string, overrides map[string]string) map[string]string {
 	row := map[string]string{
-		"type": typ, "scheme": "http", "port": "", "path": "/", "text": "", "raw": "", "window": "", "severity": "",
+		"type": typ, "scheme": "http", "port": "", "path": "/", "text": "", "raw": "",
+		"window": "", "severity": "", "status": "", "method": "GET",
 		"name": "", "rrtype": "A", "expect": "",
 	}
 	maps.Copy(row, overrides)
 	return row
 }
 
-// runCheckConversion evaluates the check conversion block of app.js followed
-// by tail under bun or node and returns what tail printed. It skips when
-// neither runtime is installed.
-func runCheckConversion(t *testing.T, tail string) []byte {
+// runAppJSBlock evaluates one pure block of app.js, from startMark up to but
+// not including endMark, followed by tail. It skips when neither bun nor node
+// is installed.
+func runAppJSBlock(t *testing.T, startMark, endMark, tail string) []byte {
 	t.Helper()
 	runtime, err := exec.LookPath("bun")
 	if err != nil {
@@ -35,16 +36,23 @@ func runCheckConversion(t *testing.T, tail string) []byte {
 		t.Fatal(err)
 	}
 	text := string(src)
-	start := strings.Index(text, "// --- check conversion")
-	end := strings.Index(text, "// --- end check conversion ---")
+	start := strings.Index(text, startMark)
+	end := strings.Index(text, endMark)
 	if start < 0 || end < start {
-		t.Fatal("check conversion block not found in app.js")
+		t.Fatalf("block %q not found in app.js", startMark)
 	}
 	out, err := exec.CommandContext(t.Context(), runtime, "-e", text[start:end]+"\n"+tail+"\n").CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	return out
+}
+
+// runCheckConversion evaluates the check conversion block of app.js followed
+// by tail under bun or node and returns what tail printed.
+func runCheckConversion(t *testing.T, tail string) []byte {
+	t.Helper()
+	return runAppJSBlock(t, "// --- check conversion", "// --- end check conversion ---", tail)
 }
 
 type testCase struct {
@@ -114,6 +122,18 @@ func TestUICheckConversion(t *testing.T) {
 		toCase("nas2", checkRow("http", map[string]string{"path": "status"}), "http:http://nas2/status"),
 		toCase("nas", checkRow("http", map[string]string{"path": ""}), "http:http://nas/"),
 		toCase("nas", checkRow("http", map[string]string{"text": "a|b"}), "http:http://nas/|a|b"),
+		toCase(
+			"10.20.0.50",
+			checkRow("http", map[string]string{
+				"scheme": "https", "path": "/admin", "status": "302,401", "method": "HEAD",
+			}),
+			"http:status=302,401 method=HEAD https://10.20.0.50/admin",
+		),
+		toCase(
+			"10.20.0.50",
+			checkRow("http", map[string]string{"scheme": "https", "status": "401", "method": "GET"}),
+			"http:status=401 https://10.20.0.50/",
+		),
 		toCase("", checkRow("custom", map[string]string{"raw": " snmp:1 "}), "snmp:1"),
 
 		fromCase("", "icmp", checkRow("icmp", nil)),
@@ -187,6 +207,26 @@ func TestUICheckConversion(t *testing.T) {
 		),
 		fromCase("nas", "http:http://nas/#frag", checkRow("custom", map[string]string{"raw": "http:http://nas/#frag"})),
 		fromCase("nas", "ftp:nas", checkRow("custom", map[string]string{"raw": "ftp:nas"})),
+		fromCase(
+			"10.20.0.50",
+			"http:status=401 method=HEAD https://10.20.0.50/admin",
+			checkRow("http", map[string]string{"scheme": "https", "path": "/admin", "status": "401", "method": "HEAD"}),
+		),
+		fromCase(
+			"10.20.0.50",
+			"http:method=HEAD https://10.20.0.50/",
+			checkRow("http", map[string]string{"scheme": "https", "method": "HEAD"}),
+		),
+		fromCase(
+			"h",
+			"http:method=HEAD status=401 https://h/",
+			checkRow("custom", map[string]string{"raw": "http:method=HEAD status=401 https://h/"}),
+		),
+		fromCase(
+			"h",
+			"http:method=GET https://h/",
+			checkRow("custom", map[string]string{"raw": "http:method=GET https://h/"}),
+		),
 	}
 
 	input, err := json.Marshal(tests)
@@ -228,6 +268,9 @@ func TestUICheckRoundTrip(t *testing.T) {
 		"snmp:1", "tcp:x",
 		"http:https://10.20.0.50:5001/|DSM", "http:http://10.20.0.50/", "http:http://10.20.0.50:80/status?x=1|ok",
 		"http:http://other.lab/", "http:http://10.20.0.50/#f",
+		"http:status=401 method=HEAD https://10.20.0.50/admin",
+		"http:method=HEAD status=401 https://10.20.0.50/",
+		"http:method=GET https://10.20.0.50/",
 	}
 	input, _ := json.Marshal(strs)
 	out := runCheckConversion(t, "const s = "+string(input)+
@@ -240,5 +283,39 @@ func TestUICheckRoundTrip(t *testing.T) {
 		if got[i] != want {
 			t.Errorf("round trip of %q = %q", want, got[i])
 		}
+	}
+}
+
+func TestUIHTTPHeadersText(t *testing.T) {
+	t.Parallel()
+	out := runAppJSBlock(t, "// --- http headers:", "// --- end http headers ---", `
+const cases = [
+  headersToText(null),
+  headersToText({B: "2", A: "1"}),
+  headersFromText("Accept: text/html\n\nX-A: one"),
+  headersFromText("no colon"),
+  headersFromText("\n: value"),
+  headersFromText("  \n"),
+  headersFromText("Accept: text/html\naccept: other"),
+  headersFromText("Constructor: demo\n__proto__: x"),
+];
+console.log(JSON.stringify(cases));
+`)
+	var got []any
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("bad output %q: %v", out, err)
+	}
+	want := []any{
+		"",
+		"A: 1\nB: 2",
+		map[string]any{"headers": map[string]any{"Accept": "text/html", "X-A": "one"}, "error": ""},
+		map[string]any{"headers": nil, "error": "line 1 has no ':'"},
+		map[string]any{"headers": nil, "error": "line 2 has an empty header name"},
+		map[string]any{"headers": map[string]any{}, "error": ""},
+		map[string]any{"headers": nil, "error": "line 2 repeats header accept"},
+		map[string]any{"headers": map[string]any{"Constructor": "demo", "__proto__": "x"}, "error": ""},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %#v\nwant %#v", got, want)
 	}
 }

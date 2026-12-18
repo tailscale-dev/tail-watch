@@ -96,6 +96,7 @@ type Target struct {
 	Route            string
 	Parent           string
 	InsecureTLS      bool
+	HTTPHeaders      []httpHeader
 	Interval         time.Duration
 	Timeout          time.Duration
 	FailThreshold    int
@@ -212,6 +213,8 @@ type rawTarget struct {
 	FlapWindow       yamlDuration `yaml:"flap_window"`
 	Network          string       `yaml:"network"`
 	Checks           []string     `yaml:"checks"`
+
+	HTTPHeaders map[string]string `yaml:"http_headers"`
 }
 
 // yamlDuration parses Go duration strings. A decode problem is stored
@@ -454,6 +457,7 @@ func resolveTarget(
 		Site:             rt.Site,
 		Parent:           rt.Parent,
 		InsecureTLS:      rt.InsecureTLS,
+		HTTPHeaders:      nil,
 		Interval:         rules.base.Interval,
 		Timeout:          rules.base.Timeout,
 		FailThreshold:    rules.base.FailThreshold,
@@ -535,6 +539,9 @@ func resolveTarget(
 	}
 
 	ok := resolveChecks(errs, loc, rt.Checks, &t, rules.localOnly)
+	headers, herrs := httpHeadersForTarget(loc, targetLabel(t), rt.HTTPHeaders, rt.Checks)
+	*errs = append(*errs, herrs...)
+	t.HTTPHeaders = headers
 	return t, ok
 }
 

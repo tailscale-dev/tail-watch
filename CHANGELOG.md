@@ -6,6 +6,13 @@
 
 ### Added
 
+- An `http:` check can expect a status set (`status=401`, `status=2xx,302`)
+  and send `HEAD`. A target's `http_headers` adds non-secret request headers
+  to every `http:` check on it. With `collector.authorization` on, viewers
+  see header names with the value `[redacted]`. A failed body text check on
+  a target with `http_headers` reports no body excerpt, since the server may
+  echo a header value. Redirects are still not followed. See
+  [Checks](docs/reference/checks.md).
 - `dns:<name>[|<type>[|<expect>]]` looks a name up at the target, which is the
   resolver (`A` or `AAAA`, default `A`). An expected address must be one of the
   answers. `100.100.100.100` or `fd7a:115c:a1e0::53` asks tailscaled, including

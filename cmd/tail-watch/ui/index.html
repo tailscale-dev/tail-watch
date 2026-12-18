@@ -132,7 +132,7 @@
           <div id="check-rows"></div>
           <button type="button" id="add-check">Add check</button>
         </div>
-        <p class="hint">Each check runs against the address above. An HTTP check uses the address as its host.</p>
+        <p class="hint">Each check runs against the address above. An HTTP check uses the address as its host. Leave expected status empty to accept any status from 200 through 399.</p>
         <p class="error"></p>
       </div>
       <div class="field" data-field="parent">
@@ -153,6 +153,11 @@
       <div class="field check" data-field="insecure_tls">
         <input id="f-insecure_tls" name="insecure_tls" type="checkbox">
         <label for="f-insecure_tls">Skip certificate verification for HTTP and TLS checks</label>
+        <p class="error"></p>
+      </div>
+      <div class="field wide" data-field="http_headers">
+        <label for="f-http_headers">HTTP headers (one Name: value per line, applies to HTTP checks)</label>
+        <textarea id="f-http_headers" name="http_headers" rows="3" spellcheck="false"></textarea>
         <p class="error"></p>
       </div>
     </div>

@@ -52,6 +52,17 @@ targets:
       - "tls:8443|7d|warn"
       - "tls:8443|3d"
 
+  - name: web-admin
+    addr: "@HTTP_IP@"
+    site: lab
+    insecure_tls: true
+    http_headers:
+      X-Tail-Watch-Probe: demo
+    checks:
+      - "http:status=302 https://@HTTP_IP@:8443/admin"
+      - "http:status=401 method=HEAD https://@HTTP_IP@:8443/private"
+      - "http:https://@HTTP_IP@:8443/needs-header|header-ok"
+
   - name: build-box
     addr: "@TCP_IP@"
     site: lab

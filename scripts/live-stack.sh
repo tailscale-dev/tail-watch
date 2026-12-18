@@ -84,6 +84,8 @@ fixture_ip() {
 
 # The fx-tls endpoint: nginx with a self-signed certificate that expires in
 # TLS_DAYS days, so the tls: windows in the demo config are easy to trip.
+# /admin is 302, /private is 401, and /needs-header is 200 only when
+# X-Tail-Watch-Probe is demo.
 write_tls_fixture() {
   local dir="$OUT/tls"
   mkdir -p "$dir"
@@ -102,6 +104,12 @@ http {
     ssl_certificate /etc/nginx/fixture/cert.pem;
     ssl_certificate_key /etc/nginx/fixture/key.pem;
     location / { return 200 "tail-watch-ok"; }
+    location = /admin { return 302 /login; }
+    location = /private { return 401 "auth required"; }
+    location = /needs-header {
+      if ($http_x_tail_watch_probe != "demo") { return 403; }
+      return 200 "header-ok";
+    }
   }
 }
 EOF_NGINX

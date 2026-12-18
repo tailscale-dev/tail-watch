@@ -304,8 +304,9 @@ func TestClassifyErr(t *testing.T) {
 	}{
 		{name: "refused", err: dialErr, want: errRefused},
 		{name: "deadline", err: ctx.Err(), want: errTimeout},
-		{name: "http status", err: &httpStatusError{code: 500}, want: errHTTP},
-		{name: "http body", err: &httpBodyError{text: "DSM", excerpt: "nope"}, want: errHTTP},
+		{name: "http status", err: &httpStatusError{code: 500, want: ""}, want: errHTTP},
+		{name: "http status set", err: &httpStatusError{code: 200, want: "401"}, want: errHTTP},
+		{name: "http body", err: &httpBodyError{text: "DSM", excerpt: "nope", withheld: false}, want: errHTTP},
 		{
 			name: "x509",
 			err: x509.CertificateInvalidError{Cert: new(x509.Certificate), Reason: x509.Expired,
@@ -322,6 +323,38 @@ func TestClassifyErr(t *testing.T) {
 				t.Fatalf("got %q want %q from %v", got, tt.want, tt.err)
 			}
 		})
+	}
+}
+
+func TestClassifyStatusSetLikeDefault(t *testing.T) {
+	t.Parallel()
+	env := new(countingEnv)
+	target := &Target{
+		Dynamic: false, Name: "printer", Addr: "127.0.0.1", Network: NetworkLocal,
+		Interval: 30 * time.Second, Timeout: time.Second,
+		Site: "", Severity: "", Parent: "", InsecureTLS: false, HTTPHeaders: nil,
+		FailThreshold: 0, RecoverThreshold: 0, FlapLimit: 0, FlapWindow: 0,
+		Checks: nil, Implicit: false, StableID: "", NodeID: 0, Route: "",
+	}
+	c, _ := newTestClassifier(t, env, target)
+	errs := []error{
+		&httpStatusError{code: 500, want: ""},
+		&httpStatusError{code: 200, want: "401"},
+	}
+	for _, err := range errs {
+		if classifyErr(err) != errHTTP {
+			t.Fatalf("class %v", err)
+		}
+		got := c.observeOne(Result{
+			Target: target, Kind: checkHTTP, Check: "http:http://127.0.0.1/", Err: err,
+			Start: time.Time{}, Generation: 0, Latency: 0, Ping: nil,
+		})
+		if got.Layer != layerService {
+			t.Fatalf("layer %q from %v", got.Layer, err)
+		}
+	}
+	if env.packets.Load() != 0 {
+		t.Fatalf("supplemental ICMP packets %d", env.packets.Load())
 	}
 }
 
@@ -471,6 +504,7 @@ func TestFreshICMPSkipsSupplementalProbe(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -560,7 +594,7 @@ func tlsAnswerRig(t *testing.T) (*classifier, *Target, *atomic.Int32) {
 	nas := &Target{
 		Dynamic: false, Name: "nyc-nas", Addr: "10.20.0.50", Network: NetworkTailnet,
 		Interval: 30 * time.Second, Timeout: time.Second,
-		Site: "", Severity: "", Parent: "", InsecureTLS: false,
+		Site: "", Severity: "", Parent: "", InsecureTLS: false, HTTPHeaders: nil,
 		FailThreshold: 0, RecoverThreshold: 0, FlapLimit: 0, FlapWindow: 0,
 		Checks: nil, Implicit: false, StableID: "", NodeID: 0, Route: "",
 	}
@@ -598,6 +632,7 @@ func TestObserveLayers(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -619,6 +654,7 @@ func TestObserveLayers(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -739,6 +775,7 @@ func TestObserveLayers(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -793,6 +830,7 @@ func TestLearningFallbackHAAndLocal(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -814,6 +852,7 @@ func TestLearningFallbackHAAndLocal(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -894,6 +933,7 @@ func TestMissingNodeIPUsesRoute(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -939,6 +979,7 @@ func TestLearningConcurrencyCap(t *testing.T) {
 			Severity:         "",
 			Parent:           "",
 			InsecureTLS:      false,
+			HTTPHeaders:      nil,
 			FailThreshold:    0,
 			RecoverThreshold: 0,
 			FlapLimit:        0,
@@ -997,6 +1038,7 @@ func TestImplicitTargetsAndGrantLog(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		Interval:         0,
 		Timeout:          0,
 		FailThreshold:    0,
@@ -1019,6 +1061,7 @@ func TestImplicitTargetsAndGrantLog(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -1040,6 +1083,7 @@ func TestImplicitTargetsAndGrantLog(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -1124,6 +1168,7 @@ func TestGrantWarningRounds(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -1196,6 +1241,7 @@ func TestLearnerSchedule(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -1255,6 +1301,7 @@ func TestReconciliationRetainsThenRemoves(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -1276,6 +1323,7 @@ func TestReconciliationRetainsThenRemoves(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		Interval:         0,
 		Timeout:          0,
 		FailThreshold:    0,
@@ -1340,6 +1388,7 @@ func TestNoRemoteLANCompletesImmediately(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		Interval:         0,
 		Timeout:          0,
 		FailThreshold:    0,
@@ -1366,6 +1415,7 @@ func TestNoRemoteLANCompletesImmediately(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		Interval:         0,
 		Timeout:          0,
 		FailThreshold:    0,
@@ -1404,6 +1454,7 @@ func TestGraphCycleAndHARelease(t *testing.T) {
 		Site:             "",
 		Severity:         "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		Interval:         0,
 		Timeout:          0,
 		FailThreshold:    0,
@@ -1424,6 +1475,7 @@ func TestGraphCycleAndHARelease(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		Interval:         0,
 		Timeout:          0,
 		FailThreshold:    0,
@@ -1478,6 +1530,7 @@ func TestGraphCycleAndHARelease(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -1528,6 +1581,7 @@ func TestSwitchParentDoesNotReplaceHandler(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		Interval:         0,
 		Timeout:          0,
 		FailThreshold:    0,
@@ -1549,6 +1603,7 @@ func TestSwitchParentDoesNotReplaceHandler(t *testing.T) {
 		Site:             "",
 		Severity:         "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		Interval:         0,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
@@ -1601,6 +1656,7 @@ func TestLayerAndParentMetrics(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -1627,7 +1683,7 @@ func TestLayerAndParentMetrics(t *testing.T) {
 		}, nil
 	}
 	for range 3 {
-		c.Observe(Result{Target: nas, Kind: "tcp", Err: &httpStatusError{code: 500},
+		c.Observe(Result{Target: nas, Kind: "tcp", Err: &httpStatusError{code: 500, want: ""},
 			Check:      "",
 			Start:      time.Time{},
 			Generation: 0,
@@ -1709,6 +1765,7 @@ func TestRegisterBeforeSchedule(t *testing.T) {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		Interval:         0,
 		Timeout:          0,
 		FailThreshold:    0,
@@ -1845,6 +1902,7 @@ func peerTarget(name, addr string) *Target {
 		Severity:         "",
 		Parent:           "",
 		InsecureTLS:      false,
+		HTTPHeaders:      nil,
 		FailThreshold:    0,
 		RecoverThreshold: 0,
 		FlapLimit:        0,
@@ -2079,7 +2137,7 @@ func dnsClassTarget(name, addr string) *Target {
 	return &Target{
 		Dynamic: false, Name: name, Addr: addr, Network: NetworkTailnet,
 		Interval: 30 * time.Second, Timeout: time.Second,
-		Site: "", Severity: "", Parent: "", InsecureTLS: false,
+		Site: "", Severity: "", Parent: "", InsecureTLS: false, HTTPHeaders: nil,
 		FailThreshold: 0, RecoverThreshold: 0, FlapLimit: 0, FlapWindow: 0,
 		Checks: nil, Implicit: false, StableID: "", NodeID: 0, Route: "",
 	}
