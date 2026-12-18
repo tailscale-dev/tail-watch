@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 -->
 
-## Unreleased
+## 0.4.0 - 2026-12-21
 
 ### Added
 
@@ -62,6 +62,8 @@
   collector node itself), supporting the same tiered window escalation and
   monitor UI controls as `tls:`. Peers with key expiry disabled pass, and
   subnet routes never match. See [Checks](docs/reference/checks.md).
+- A how-to for running two collectors that monitor each other. See
+  [Watch the watcher with a second collector](docs/how-to/watch-the-watcher.md).
 
 ### Changed
 
