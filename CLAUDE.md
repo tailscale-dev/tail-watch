@@ -160,6 +160,15 @@
   and counts timers and tickers. Wait with `waitTimers`/`tickers` before `Advance`, or a
   worker that has not armed its timer yet misses the advance. Retry timers and group-wait
   timers both come from `NewTimer`, so count them when scripting a sequence.
+- A wait that passes locally can time out in CI: `/tmp` may be tmpfs locally, where fsync
+  is free, but it is a real disk on a runner. To reproduce it, delay only fsync, from
+  `cmd/tail-watch`:
+
+  ```bash
+  go test -race -c -o /tmp/tw.test .
+  strace -f -qq -e trace=fsync -e inject=fsync:delay_exit=600000 -o /dev/null /tmp/tw.test -test.run <test>
+  ```
+
 - Golden files live in `cmd/tail-watch/testdata/{payload,slack,teams,pagerduty}`.
   Regenerate, then review the diff. The package must come before `-update`, or Go
   stops reading packages at the unknown flag and fails with "no Go files in .".
