@@ -145,7 +145,7 @@ func teamsHeadline(ev Event, statusURL string) (string, string) {
 			after,
 		), teamsColorRecovered
 	case EventDegraded:
-		fallthrough
+		return fmt.Sprintf("DEGRADED %s %s%s", link, check, degradedNote(ev)), teamsColorFlapping
 	default:
 		return teamsEscape(string(ev.Type)), ""
 	}

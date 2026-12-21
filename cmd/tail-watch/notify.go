@@ -45,6 +45,12 @@ type notifierConfig struct {
 	// Silences is the maintenance-window store. Nil means nothing is silenced.
 	// The notifier reads only the published map and does not take the store mutex.
 	Silences *silenceStore
+	// DegradeActive returns currently active degradation notices for name so
+	// silence release can replay still-active warnings once the silence ends.
+	DegradeActive func(target string) []DegradedNotice
+	// OnDegradedQueued records that a target.degraded event was queued to at
+	// least one sink.
+	OnDegradedQueued func(target, reason string)
 }
 
 // notifier turns alert transitions into incidents and sink deliveries. One
@@ -52,11 +58,12 @@ type notifierConfig struct {
 // so workers only see new intents after they are committed. Checks never touch
 // that mutex: ObserveTransition only writes to the intake channel.
 type notifier struct {
-	cfg    notifierConfig
-	log    *slog.Logger
-	clock  tstime.Clock
-	m      *notifyMetrics
-	intake chan Transition
+	cfg            notifierConfig
+	log            *slog.Logger
+	clock          tstime.Clock
+	m              *notifyMetrics
+	intake         chan Transition
+	degradedIntake chan DegradedNotice
 
 	mu         sync.Mutex
 	b          *book
@@ -66,6 +73,9 @@ type notifier struct {
 	// withheld names a target whose down, escalation or flap was dropped
 	// under a silence. A later tick releases it once that silence ends.
 	withheld map[string]bool
+	// withheldDegraded holds target.degraded notices withheld during a silence,
+	// keyed by target name then reason+check.
+	withheldDegraded map[string]map[string]DegradedNotice
 	// flapReleased is the newest sequence a flapping silence release
 	// recorded. A down, escalation or flap at or below it was already
 	// covered by that target.flapping.
@@ -99,19 +109,21 @@ func newNotifier(cfg notifierConfig) (*notifier, error) {
 	m := newNotifyMetrics(cfg.Registry, cfg.StateDir != "")
 	n := &notifier{
 		cfg: cfg, log: cfg.Log, clock: cfg.Clock, m: m,
-		intake:       make(chan Transition, cfg.IntakeCap),
-		mu:           sync.Mutex{},
-		b:            newBook(cfg.Log, m, cfg.Sinks),
-		store:        nil,
-		sinks:        map[string]sink{},
-		reconciled:   map[string]uint64{},
-		withheld:     map[string]bool{},
-		flapReleased: map[string]uint64{},
-		wake:         map[string]chan struct{}{},
-		persistBad:   false,
-		cancel:       nil,
-		wg:           sync.WaitGroup{},
-		routes:       atomic.Pointer[routeTable]{},
+		intake:           make(chan Transition, cfg.IntakeCap),
+		degradedIntake:   make(chan DegradedNotice, cfg.IntakeCap),
+		mu:               sync.Mutex{},
+		b:                newBook(cfg.Log, m, cfg.Sinks),
+		store:            nil,
+		sinks:            map[string]sink{},
+		reconciled:       map[string]uint64{},
+		withheld:         map[string]bool{},
+		withheldDegraded: map[string]map[string]DegradedNotice{},
+		flapReleased:     map[string]uint64{},
+		wake:             map[string]chan struct{}{},
+		persistBad:       false,
+		cancel:           nil,
+		wg:               sync.WaitGroup{},
+		routes:           atomic.Pointer[routeTable]{},
 	}
 	for _, sc := range cfg.Sinks {
 		s, err := cfg.NewSink(sc)
@@ -199,6 +211,8 @@ func (n *notifier) loop(ctx context.Context) {
 		select {
 		case tr := <-n.intake:
 			n.handle(tr)
+		case notice := <-n.degradedIntake:
+			n.handleDegraded(notice)
 		case <-tick:
 			n.releaseSilences()
 			n.reconcile()
@@ -397,7 +411,7 @@ func (n *notifier) openDownLocked(tr Transition) bool {
 // withheld nothing is left alone.
 func (n *notifier) releaseSilences() {
 	n.mu.Lock()
-	if len(n.withheld) == 0 {
+	if len(n.withheld) == 0 && len(n.withheldDegraded) == 0 {
 		n.mu.Unlock()
 		return
 	}
@@ -421,10 +435,51 @@ func (n *notifier) releaseSilences() {
 			changed = true
 		}
 	}
+	if n.releaseDegradedSilencesLocked(now) {
+		changed = true
+	}
 	if changed {
 		n.commitLocked()
 		n.wakeLocked()
 	}
+}
+
+func (n *notifier) releaseDegradedSilencesLocked(now time.Time) bool {
+	if len(n.withheldDegraded) == 0 {
+		return false
+	}
+	ended := make([]string, 0)
+	for name := range n.withheldDegraded {
+		if _, silenced := n.cfg.Silences.active(name, now); silenced {
+			continue
+		}
+		ended = append(ended, name)
+	}
+	slices.Sort(ended)
+	changed := false
+	for _, name := range ended {
+		held := n.withheldDegraded[name]
+		delete(n.withheldDegraded, name)
+		if n.cfg.DegradeActive == nil {
+			continue
+		}
+		active := n.cfg.DegradeActive(name)
+		for _, cur := range active {
+			stored, ok := held[degradedKey(cur)]
+			if !ok {
+				continue
+			}
+			stored.At = now
+			if n.enqueueDegradedLocked(stored) {
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+func degradedKey(notice DegradedNotice) string {
+	return notice.Reason + "\x00" + notice.Check
 }
 
 func (n *notifier) snapshotsByName() map[string]alertSnapshot {
@@ -578,6 +633,65 @@ func (n *notifier) routeLocked(ev Event, route string) ([]string, string) {
 // enqueueLocked queues an event that opens no incident and is not routed.
 func (n *notifier) enqueueLocked(ev Event) {
 	n.enqueueOn(ev, "")
+}
+
+// ObserveDegraded queues a warn-only target.degraded notice without I/O,
+// locking, or blocking the probe goroutine. A full intake drops the notice.
+func (n *notifier) ObserveDegraded(notice DegradedNotice) {
+	if n == nil {
+		return
+	}
+	select {
+	case n.degradedIntake <- notice:
+	default:
+		n.m.dropped(sinkIntake, reasonQueueFull)
+		n.log.Warn(
+			"notification intake full; degraded notice dropped",
+			labelTarget, notice.Target.Name,
+			labelReason, notice.Reason,
+		)
+	}
+}
+
+func (n *notifier) handleDegraded(notice DegradedNotice) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	now := n.clock.Now()
+	if n.cfg.Silences != nil {
+		if _, silenced := n.cfg.Silences.active(notice.Target.Name, now); silenced {
+			if n.withheldDegraded[notice.Target.Name] == nil {
+				n.withheldDegraded[notice.Target.Name] = map[string]DegradedNotice{}
+			}
+			n.withheldDegraded[notice.Target.Name][degradedKey(notice)] = notice
+			n.m.silenced(EventDegraded)
+			n.log.Info(
+				"notification silenced",
+				labelTarget, notice.Target.Name,
+				"type", EventDegraded,
+				labelReason, notice.Reason,
+			)
+			return
+		}
+	}
+	if n.enqueueDegradedLocked(notice) {
+		n.commitLocked()
+		n.wakeLocked()
+	}
+}
+
+func (n *notifier) enqueueDegradedLocked(notice DegradedNotice) bool {
+	id, ok := n.newIDLocked(prefixEvent)
+	if !ok {
+		return false
+	}
+	ev := newDegradedEvent(id, n.cfg.Collector, notice)
+	if n.enqueueOn(ev, notice.Target.Route) == 0 {
+		return false
+	}
+	if n.cfg.OnDegradedQueued != nil {
+		n.cfg.OnDegradedQueued(notice.Target.Name, notice.Reason)
+	}
+	return true
 }
 
 // enqueueOn queues ev for the sinks that accept it on route and returns how

@@ -267,10 +267,12 @@ func newHarness(t *testing.T, o harnessOpts) *notifyHarness {
 			}
 			return f, nil
 		},
-		Env:       nil,
-		Jitter:    func() float64 { return 0.5 },
-		IntakeCap: o.intake,
-		Silences:  nil,
+		Env:              nil,
+		Jitter:           func() float64 { return 0.5 },
+		IntakeCap:        o.intake,
+		Silences:         nil,
+		DegradeActive:    nil,
+		OnDegradedQueued: nil,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -349,6 +351,7 @@ func realSinkHarness(t *testing.T, o harnessOpts) *notifyHarness {
 		Clock: h.clock, Log: slog.New(slog.DiscardHandler), Sinks: o.sinks, Collector: col,
 		StateDir: o.stateDir, Alerts: h.alert, Tags: o.tags, Registry: h.reg,
 		NewSink: nil, Env: nil, Jitter: func() float64 { return 0.5 }, IntakeCap: 0, Silences: nil,
+		DegradeActive: nil, OnDegradedQueued: nil,
 	})
 	if err != nil {
 		t.Fatal(err)

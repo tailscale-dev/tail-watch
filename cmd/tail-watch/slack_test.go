@@ -559,3 +559,43 @@ func TestTruncate(t *testing.T) {
 		})
 	}
 }
+
+func TestSlackDegradedFormatting(t *testing.T) {
+	t.Parallel()
+	tr := goldenTransition()
+	col := goldenCollector()
+	relay := newDegradedEvent("evt_DEG1", col, DegradedNotice{
+		Target: tr.Target,
+		Check:  "tsping",
+		Reason: reasonPathRelayed,
+		Since:  tr.At.Add(-time.Minute),
+		At:     tr.At,
+		Path:   pathInfo{Kind: pathDERP, Endpoint: "", DERP: "nyc", Latency: 42 * time.Millisecond},
+		PreviousPath: pathInfo{
+			Kind:     pathDirect,
+			Endpoint: "203.0.113.5:41641",
+			DERP:     "",
+			Latency:  12 * time.Millisecond,
+		},
+		BaselineLatency: 0,
+	})
+	rich, plain := slackLine(relay, "")
+	if !strings.Contains(rich, "DEGRADED") || !strings.Contains(rich, "direct → derp (nyc)") {
+		t.Fatalf("unexpected slack relay line: %q / %q", rich, plain)
+	}
+
+	spike := newDegradedEvent("evt_DEG2", col, DegradedNotice{
+		Target:          tr.Target,
+		Check:           "tcp:445",
+		Reason:          reasonLatencySpike,
+		Since:           tr.At.Add(-time.Minute),
+		At:              tr.At,
+		Path:            pathInfo{Kind: "", Endpoint: "", DERP: "", Latency: 90 * time.Millisecond},
+		PreviousPath:    pathInfo{Kind: "", Endpoint: "", DERP: "", Latency: 0},
+		BaselineLatency: 20 * time.Millisecond,
+	})
+	rich, _ = slackLine(spike, "")
+	if !strings.Contains(rich, "DEGRADED") || !strings.Contains(rich, "latency 90 ms (baseline 20 ms)") {
+		t.Fatalf("unexpected slack spike line: %q", rich)
+	}
+}

@@ -199,6 +199,37 @@
       </div>
     </details>
 
+    <details id="degrade-details">
+      <summary>Degradation warnings</summary>
+      <p class="hint">Emit non-paging warn alerts on direct-to-relay fallback or latency spikes. Leave empty to use defaults.</p>
+      <div class="grid">
+        <div class="field" data-field="degrade_enabled">
+          <label for="f-degrade_enabled">Enabled</label>
+          <select id="f-degrade_enabled" name="degrade_enabled">
+            <option value="">Default</option>
+            <option value="true">Enabled</option>
+            <option value="false">Disabled</option>
+          </select>
+          <p class="error"></p>
+        </div>
+        <div class="field" data-field="degrade_threshold">
+          <label for="f-degrade_threshold">Consecutive samples</label>
+          <input id="f-degrade_threshold" name="degrade_threshold" inputmode="numeric" autocomplete="off" placeholder="3">
+          <p class="error"></p>
+        </div>
+        <div class="field" data-field="degrade_latency_ratio">
+          <label for="f-degrade_latency_ratio">Latency ratio</label>
+          <input id="f-degrade_latency_ratio" name="degrade_latency_ratio" inputmode="decimal" autocomplete="off" placeholder="3.0">
+          <p class="error"></p>
+        </div>
+        <div class="field" data-field="degrade_latency_floor">
+          <label for="f-degrade_latency_floor">Latency floor</label>
+          <input id="f-degrade_latency_floor" name="degrade_latency_floor" autocomplete="off" placeholder="50ms">
+          <p class="error"></p>
+        </div>
+      </div>
+    </details>
+
     <div class="actions">
       <p id="check-result" class="check-result" role="status" hidden></p>
       <button type="button" id="cancel">Cancel</button>

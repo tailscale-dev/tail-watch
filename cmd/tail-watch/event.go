@@ -23,6 +23,10 @@ const (
 	reasonRemoved = "removed"
 	// reasonEscalated closes an incident that a higher-severity down replaces.
 	reasonEscalated = "escalated"
+	// reasonPathRelayed reports a direct path falling back to DERP or peer relay.
+	reasonPathRelayed = "path_relayed"
+	// reasonLatencySpike reports probe latency sustained above the baseline.
+	reasonLatencySpike = "latency_spike"
 )
 
 // newID returns prefix plus a 26 character Crockford base32 identifier: 48 bits
@@ -109,25 +113,27 @@ type EventTailscaled struct {
 // Event is the version 1 notification payload. Changes within version 1 only
 // add fields.
 type Event struct {
-	Version         int              `json:"version"`
-	ID              string           `json:"id"`
-	Type            EventType        `json:"type"`
-	Severity        Severity         `json:"severity"`
-	Time            stamp            `json:"time"`
-	Late            bool             `json:"late,omitempty"`
-	Collector       CollectorInfo    `json:"collector"`
-	Target          *EventTarget     `json:"target,omitempty"`
-	Check           string           `json:"check,omitempty"`
-	Layer           string           `json:"layer,omitempty"`
-	Error           string           `json:"error,omitempty"`
-	Since           *stamp           `json:"since,omitempty"`
-	Failures        int              `json:"failures,omitempty"`
-	Path            *EventPath       `json:"path,omitempty"`
-	Dependents      *[]string        `json:"dependents,omitempty"`
-	DurationSeconds *int64           `json:"duration_seconds,omitempty"`
-	DownEventID     string           `json:"down_event_id,omitempty"`
-	Reason          string           `json:"reason,omitempty"`
-	Tailscaled      *EventTailscaled `json:"tailscaled,omitempty"`
+	Version           int              `json:"version"`
+	ID                string           `json:"id"`
+	Type              EventType        `json:"type"`
+	Severity          Severity         `json:"severity"`
+	Time              stamp            `json:"time"`
+	Late              bool             `json:"late,omitempty"`
+	Collector         CollectorInfo    `json:"collector"`
+	Target            *EventTarget     `json:"target,omitempty"`
+	Check             string           `json:"check,omitempty"`
+	Layer             string           `json:"layer,omitempty"`
+	Error             string           `json:"error,omitempty"`
+	Since             *stamp           `json:"since,omitempty"`
+	Failures          int              `json:"failures,omitempty"`
+	Path              *EventPath       `json:"path,omitempty"`
+	PreviousPath      *EventPath       `json:"previous_path,omitempty"`
+	BaselineLatencyMS *int64           `json:"baseline_latency_ms,omitempty"`
+	Dependents        *[]string        `json:"dependents,omitempty"`
+	DurationSeconds   *int64           `json:"duration_seconds,omitempty"`
+	DownEventID       string           `json:"down_event_id,omitempty"`
+	Reason            string           `json:"reason,omitempty"`
+	Tailscaled        *EventTailscaled `json:"tailscaled,omitempty"`
 }
 
 func depsPtr(d []string) *[]string {
@@ -174,7 +180,8 @@ func baseEvent(id string, typ EventType, sev Severity, at time.Time, col Collect
 	return Event{
 		Version: eventVersion, ID: id, Type: typ, Severity: sev, Time: stamp(at), Late: false,
 		Collector: col, Target: nil, Check: "", Layer: "", Error: "", Since: nil, Failures: 0,
-		Path: nil, Dependents: nil, DurationSeconds: nil, DownEventID: "", Reason: "", Tailscaled: nil,
+		Path: nil, PreviousPath: nil, BaselineLatencyMS: nil,
+		Dependents: nil, DurationSeconds: nil, DownEventID: "", Reason: "", Tailscaled: nil,
 	}
 }
 
@@ -290,6 +297,34 @@ func newRecoveredEvent(id string, col CollectorInfo, inc *incident, at time.Time
 
 func newStartedEvent(id string, col CollectorInfo, at time.Time) Event {
 	return baseEvent(id, EventStarted, SeverityInfo, at, col)
+}
+
+// DegradedNotice describes one path or latency degradation warning.
+type DegradedNotice struct {
+	Target          Target
+	Check           string
+	Reason          string
+	Since           time.Time
+	At              time.Time
+	Path            pathInfo
+	PreviousPath    pathInfo
+	BaselineLatency time.Duration
+}
+
+// newDegradedEvent builds a warn-only target.degraded payload with no layer.
+func newDegradedEvent(id string, col CollectorInfo, n DegradedNotice) Event {
+	ev := baseEvent(id, EventDegraded, SeverityWarn, n.At, col)
+	ev.Target = eventTargetOf(n.Target)
+	ev.Check = n.Check
+	ev.Reason = n.Reason
+	ev.Since = stampPtr(n.Since)
+	ev.Path = eventPathOf(n.Path)
+	ev.PreviousPath = eventPathOf(n.PreviousPath)
+	if n.BaselineLatency > 0 {
+		ms := n.BaselineLatency.Milliseconds()
+		ev.BaselineLatencyMS = &ms
+	}
+	return ev
 }
 
 func newTestEvent(id string, col CollectorInfo, at time.Time) Event {

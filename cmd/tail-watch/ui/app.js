@@ -159,8 +159,32 @@ function cell(label, ...children) {
   return el("td", { "data-label": label }, ...children);
 }
 
+function degradedSummary(d) {
+  if (!d) return "";
+  if (d.reason === "path_relayed") {
+    const from = d.previous_kind ? `${d.previous_kind} → ` : "";
+    let to = d.path_kind || "relayed";
+    if (d.derp_region) to += ` (${d.derp_region})`;
+    return `Degraded: ${from}${to}`;
+  }
+  if (d.reason === "latency_spike") {
+    if (d.latency_ms !== undefined && d.baseline_ms !== undefined) {
+      return `Degraded: latency ${d.latency_ms} ms (baseline ${d.baseline_ms} ms)`;
+    }
+    return "Degraded: latency spike";
+  }
+  return `Degraded: ${d.reason}`;
+}
+
 function rowFor(m) {
-  const name = el("div", { class: "name" }, el("strong", { text: m.name }));
+  const title = el("strong", { text: m.name });
+  const name = el("div", { class: "name" }, title);
+  if (Array.isArray(m.degraded) && m.degraded.length > 0) {
+    title.append(el("span", { class: "badge badge-degraded", text: "Degraded" }));
+    for (const d of m.degraded) {
+      name.append(el("span", { class: "degraded-note", text: degradedSummary(d) }));
+    }
+  }
   if (m.parent) name.append(el("span", { class: "muted", text: `behind ${m.parent}` }));
   if (m.silence) name.append(el("span", { class: "silence-note", text: silenceNote(m.silence, new Date()) }));
   const checks = el("div", { class: "checks" }, ...m.checks.map((c) => el("code", { text: c, title: c })));
@@ -235,7 +259,7 @@ function clearErrors(root = $("#form")) {
 function showErrors(errors, root = $("#form")) {
   const general = [];
   for (const message of errors) {
-    const match = /^([a-z_]+)(?:\[(\d+)\])?: (.*)$/s.exec(message);
+    const match = /^([a-z_.]+)(?:\[(\d+)\])?: (.*)$/s.exec(message);
     const row = match && match[1] === "checks" && match[2] !== undefined
       ? root.querySelectorAll(".check-row")[Number(match[2])]
       : undefined;
@@ -247,7 +271,8 @@ function showErrors(errors, root = $("#form")) {
       for (const input of row.querySelectorAll("input, select")) input.setAttribute("aria-invalid", "true");
       continue;
     }
-    const box = match && fieldBox(match[1], root);
+    const fieldName = match && match[1];
+    const box = fieldName && (fieldBox(fieldName, root) ?? fieldBox(fieldName.replace(/\./g, "_"), root));
     if (!box) {
       general.push(message);
       continue;
@@ -896,6 +921,16 @@ function openEditor(m) {
   control("name").readOnly = Boolean(m);
   $("#editor details").open = ["interval", "timeout", "fail_threshold", "recover_threshold", "flap_limit", "flap_window"]
     .some((name) => def[name] !== undefined);
+  const dg = def.degrade ?? {};
+  control("degrade_enabled").value = dg.enabled === undefined ? "" : String(dg.enabled);
+  control("degrade_threshold").value = dg.threshold === undefined ? "" : String(dg.threshold);
+  control("degrade_latency_ratio").value = dg.latency_ratio === undefined ? "" : String(dg.latency_ratio);
+  control("degrade_latency_floor").value = dg.latency_floor === undefined ? "" : String(dg.latency_floor);
+  const dgDetails = $("#degrade-details");
+  if (dgDetails) {
+    dgDetails.open = dg.enabled !== undefined || dg.threshold !== undefined
+      || dg.latency_ratio !== undefined || dg.latency_floor !== undefined;
+  }
   $("#editor").showModal();
   loadFormRoutes();
   loadPeers();
@@ -921,6 +956,17 @@ function collect() {
     }
   }
   Object.assign(def, routingPayload(control("route").value));
+  const dg = {};
+  const dgEnabled = control("degrade_enabled").value;
+  if (dgEnabled === "true") dg.enabled = true;
+  else if (dgEnabled === "false") dg.enabled = false;
+  const dgThreshold = control("degrade_threshold").value.trim();
+  if (dgThreshold !== "" && /^-?\d+$/.test(dgThreshold)) dg.threshold = Number(dgThreshold);
+  const dgRatio = control("degrade_latency_ratio").value.trim();
+  if (dgRatio !== "" && Number.isFinite(Number(dgRatio))) dg.latency_ratio = Number(dgRatio);
+  const dgFloor = control("degrade_latency_floor").value.trim();
+  if (dgFloor !== "") dg.latency_floor = dgFloor;
+  if (Object.keys(dg).length > 0) def.degrade = dg;
   return def;
 }
 

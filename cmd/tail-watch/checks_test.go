@@ -419,6 +419,7 @@ func TestRunCheckRecordsTimeout(t *testing.T) {
 		listen:   "",
 		ui:       false,
 		once:     false,
+		degrade:  nil,
 		dynamic:  nil,
 		uiRoutes: nil,
 		silences: nil,

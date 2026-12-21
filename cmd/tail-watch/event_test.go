@@ -613,3 +613,73 @@ func TestExplainReasons(t *testing.T) {
 		}
 	}
 }
+
+func TestEventDegradedPayload(t *testing.T) {
+	t.Parallel()
+	tr := goldenTransition()
+	col := goldenCollector()
+
+	relay := newDegradedEvent("evt_DEG1", col, DegradedNotice{
+		Target: tr.Target,
+		Check:  "tsping",
+		Reason: reasonPathRelayed,
+		Since:  tr.At.Add(-time.Minute),
+		At:     tr.At,
+		Path:   pathInfo{Kind: pathDERP, Endpoint: "", DERP: "nyc", Latency: 42 * time.Millisecond},
+		PreviousPath: pathInfo{
+			Kind:     pathDirect,
+			Endpoint: "203.0.113.5:41641",
+			DERP:     "",
+			Latency:  12 * time.Millisecond,
+		},
+		BaselineLatency: 0,
+	})
+	raw, err := json.Marshal(relay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err = json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["type"] != string(EventDegraded) || m["severity"] != string(SeverityWarn) || m["reason"] != reasonPathRelayed {
+		t.Fatalf("unexpected relay payload: %s", raw)
+	}
+	if _, hasLayer := m["layer"]; hasLayer {
+		t.Fatalf("degraded payload must omit layer: %s", raw)
+	}
+	if _, hasPrev := m["previous_path"]; !hasPrev {
+		t.Fatalf("path_relayed payload missing previous_path: %s", raw)
+	}
+	if _, hasDeps := m["dependents"]; hasDeps {
+		t.Fatalf("degraded payload must omit dependents: %s", raw)
+	}
+
+	spike := newDegradedEvent("evt_DEG2", col, DegradedNotice{
+		Target:          tr.Target,
+		Check:           "tcp:445",
+		Reason:          reasonLatencySpike,
+		Since:           tr.At.Add(-90 * time.Second),
+		At:              tr.At,
+		Path:            pathInfo{Kind: pathDirect, Endpoint: "", DERP: "", Latency: 90 * time.Millisecond},
+		PreviousPath:    pathInfo{Kind: "", Endpoint: "", DERP: "", Latency: 0},
+		BaselineLatency: 20 * time.Millisecond,
+	})
+	raw, err = json.Marshal(spike)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = nil
+	if err = json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["reason"] != reasonLatencySpike || m["baseline_latency_ms"] != float64(20) {
+		t.Fatalf("unexpected spike payload: %s", raw)
+	}
+	if _, hasLayer := m["layer"]; hasLayer {
+		t.Fatalf("degraded payload must omit layer: %s", raw)
+	}
+	if _, hasPrev := m["previous_path"]; hasPrev {
+		t.Fatalf("latency_spike payload should omit empty previous_path: %s", raw)
+	}
+}

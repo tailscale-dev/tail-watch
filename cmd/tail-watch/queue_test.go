@@ -553,6 +553,7 @@ func TestCorruptSnapshotStopsStartup(t *testing.T) {
 		},
 		Clock: nil, Log: nil, Collector: CollectorInfo{Name: "", TailscaleIP: ""},
 		Alerts: nil, Tags: nil, Env: nil, Jitter: nil, IntakeCap: 0, Silences: nil,
+		DegradeActive: nil, OnDegradedQueued: nil,
 	})
 	if err == nil || !strings.Contains(err.Error(), "corrupt") || !strings.Contains(err.Error(), path) {
 		t.Fatalf("want an actionable corruption error, got %v", err)

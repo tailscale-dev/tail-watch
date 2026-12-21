@@ -69,6 +69,8 @@ type monitorManager struct {
 	published *atomic.Pointer[routeTable]
 	// silences is the maintenance-window store. Reads use its published map.
 	silences *silenceStore
+	// degrade tracks path/latency warnings for list views and dynamic edits.
+	degrade *degradeTracker
 
 	mu           sync.Mutex
 	yaml         []Target
@@ -104,6 +106,7 @@ func newMonitorManager(cfg *Config, entries []dynamicTarget, reg targetRegistry,
 		closeIncident: func(string) {},
 		published:     new(atomic.Pointer[routeTable]),
 		silences:      newSilenceStore(cfg.Collector.StateDir, clock, log),
+		degrade:       nil,
 		mu:            sync.Mutex{},
 		yaml:          nil,
 		entries:       slices.Clone(entries),
@@ -149,6 +152,8 @@ type monitorView struct {
 	// Silence is the active maintenance window. It is omitted when the
 	// monitor is not silenced.
 	Silence *silence `json:"silence,omitempty"`
+	// Degraded lists active path or latency warnings. Omitted when clear.
+	Degraded []degradedView `json:"degraded,omitempty"`
 
 	HTTPHeaders map[string]string `json:"http_headers,omitempty"`
 }
@@ -169,7 +174,7 @@ func viewOf(t Target) monitorView {
 		FailThreshold: t.FailThreshold, RecoverThreshold: t.RecoverThreshold, FlapLimit: t.FlapLimit,
 		FlapWindow: t.FlapWindow.String(), Network: string(t.Network), Checks: checks,
 		Source: source, Readonly: !t.Dynamic, State: "", Dependents: nil, Definition: nil,
-		Silence: nil,
+		Silence: nil, Degraded: nil,
 	}
 }
 
@@ -232,6 +237,7 @@ func (m *monitorManager) list() []monitorView {
 		if sil, ok := m.silences.active(t.Name, m.clock.Now()); ok {
 			v.Silence = &sil
 		}
+		v.Degraded = m.degrade.activeOf(t.Name)
 		out[i] = v
 	}
 	return out
@@ -279,6 +285,8 @@ func failUsed(status int, usedBy []string, msgs ...string) *apiError {
 
 func (m *monitorManager) validate(def dynamicTarget, replacing string) (Target, *apiError) {
 	t, errs := m.cfg.validateCandidate(m.existingRaw(replacing), def.raw(), m.routeSet())
+	dc := m.cfg.Degrade
+	resolveDegrade(&errs, "degrade", def.Degrade.raw(), &dc)
 	if len(errs) == 0 {
 		return t, nil
 	}
@@ -322,6 +330,7 @@ func (m *monitorManager) create(def dynamicTarget) (monitorView, *apiError) {
 	}
 	m.entries = next
 	m.live[def.Name] = t
+	m.syncDegrade(def, t.Checks)
 	return viewOf(t), nil
 }
 
@@ -368,6 +377,7 @@ func (m *monitorManager) replace(name string, def dynamicTarget) (monitorView, *
 	}
 	m.entries = next
 	m.live[name] = t
+	m.syncDegrade(def, t.Checks)
 	return viewOf(t), nil
 }
 
@@ -393,8 +403,21 @@ func (m *monitorManager) remove(name string) *apiError {
 	}
 	m.entries = next
 	delete(m.live, name)
+	m.degrade.removeTarget(name)
 	m.dropSilence(name)
 	return nil
+}
+
+func (m *monitorManager) syncDegrade(def dynamicTarget, checks []check) {
+	if m.degrade == nil {
+		return
+	}
+	dc := m.cfg.Degrade
+	var errs []error
+	resolveDegrade(&errs, "degrade", def.Degrade.raw(), &dc)
+	if len(errs) == 0 {
+		m.degrade.updateTarget(def.Name, dc, checks)
+	}
 }
 
 // dropSilence ends name's silence after the monitor itself is gone. A failed
