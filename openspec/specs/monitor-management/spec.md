@@ -12,9 +12,9 @@ API, keeps those monitors across restarts, and leaves YAML-defined targets untou
 When the UI is on, the collector SHALL persist monitors created through the API
 ("dynamic monitors") in `targets.json` inside `collector.state_dir`, using the same
 field names as a YAML target (`name`, `addr`, `site`, `severity`, `route`, `parent`,
-`insecure_tls`, `interval`, `timeout`, `fail_threshold`, `recover_threshold`,
-`flap_limit`, `flap_window`, `network`, `checks`). The file SHALL be replaced
-atomically on every change and SHALL NOT be readable by group or others.
+`insecure_tls`, `http_headers`, `interval`, `timeout`, `fail_threshold`,
+`recover_threshold`, `flap_limit`, `flap_window`, `network`, `checks`). The file SHALL
+be replaced atomically on every change and SHALL NOT be readable by group or others.
 
 #### Scenario: Dynamic monitors survive a restart
 
@@ -259,7 +259,9 @@ address.
 
 The collector SHALL log every create, replace and delete, accepted or refused, at info
 level with the operation, the monitor name, the outcome, the caller's remote address
-and the verified identity fields defined by `ui-authorization`.
+and the verified identity fields defined by `ui-authorization`. Silence writes SHALL be
+logged the same way as `silence write`, with op `silence.create` or `silence.delete` and
+the target name.
 
 #### Scenario: Accepted write is logged
 
@@ -271,12 +273,18 @@ and the verified identity fields defined by `ui-authorization`.
 - **WHEN** a monitor is created by a user whose device tailscaled resolves
 - **THEN** the log line also carries that user and node
 
+#### Scenario: Silence write is logged
+
+- **WHEN** an editor silences `web`
+- **THEN** a `silence write` line records op `silence.create`, target `web`, the outcome
+  and the caller
+
 ### Requirement: Cross-site request rejection
 
-A request that changes a monitor SHALL carry `Content-Type: application/json`; any other
-type SHALL return 415. A request whose `Origin` header names a host different from its
-`Host` header SHALL return 403. Both checks SHALL run before the authorization decision
-and before any change.
+A request that changes a monitor, a route or a silence SHALL carry `Content-Type:
+application/json`; any other type SHALL return 415. A request whose `Origin` header names
+a host different from its `Host` header SHALL return 403. Both checks SHALL run before the
+authorization decision and before any change.
 
 #### Scenario: Form post from another site
 
@@ -287,6 +295,11 @@ and before any change.
 
 - **WHEN** a `POST` carries `Origin: https://example.com` and `Host: tail-watch:9109`
 - **THEN** the response is 403 and nothing changes
+
+#### Scenario: Cross-site silence
+
+- **WHEN** a `DELETE /api/v1/silences/web` carries `Origin: https://example.com`
+- **THEN** the response is 403 and the silence stays
 
 ### Requirement: Peer list
 
@@ -437,3 +450,48 @@ and SHALL apply the same `Content-Type` and `Origin` checks as a write.
 
 - **WHEN** the authorization decision denies a probe request
 - **THEN** the response is 403 and no check runs
+
+### Requirement: HTTP options through the API
+
+The monitor API SHALL accept and return `http_headers` as an object of header name to
+value, for UI and YAML monitors alike, and SHALL validate it and the `http:` check
+options as the config file does. `POST /api/v1/probe` SHALL run each `http:` check with
+its status set, method and the definition's headers.
+
+#### Scenario: Probe uses the expected status and headers
+
+- **WHEN** `POST /api/v1/probe` sends `http_headers: {X-Tail-Watch-Probe: demo}` and the
+  check `http:status=401 https://10.20.0.50/` and the server answers `401` to that header
+- **THEN** the probe reports the check `ok`
+
+#### Scenario: Rejected header reported on the field
+
+- **WHEN** `POST /api/v1/targets` sends `http_headers: {Cookie: a=b}`
+- **THEN** the response is 422 with an error for field `http_headers` that does not
+  contain `a=b`, and nothing is saved
+
+### Requirement: HTTP header values hidden from viewers
+
+When `collector.authorization` is set, `GET /api/v1/targets` SHALL return each
+`http_headers` name with the value `[redacted]`, in the monitor view and in its
+`definition`, to a caller whose role is not `editor`. An `editor`, and every caller when
+authorization is off, SHALL receive the values. A header value equal to `[redacted]`
+SHALL be refused, so the placeholder is never saved.
+
+#### Scenario: Viewer sees header names only
+
+- **WHEN** authorization is on and a caller with role `viewer` requests
+  `GET /api/v1/targets` for a monitor with `http_headers: {X-Tail-Watch-Probe: demo}`
+- **THEN** the response lists `X-Tail-Watch-Probe` with the value `[redacted]` and does
+  not contain `demo`
+
+#### Scenario: Editor sees header values
+
+- **WHEN** authorization is on and a caller with role `editor` requests the same list
+- **THEN** the response lists `X-Tail-Watch-Probe` with the value `demo`
+
+#### Scenario: Placeholder value refused
+
+- **WHEN** `PUT /api/v1/targets/web` sends `http_headers: {X-Tail-Watch-Probe: "[redacted]"}`
+- **THEN** the response is 422 with an error for field `http_headers`, and the stored
+  definition is unchanged

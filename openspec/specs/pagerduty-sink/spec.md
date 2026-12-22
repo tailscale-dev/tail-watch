@@ -13,8 +13,9 @@ severity mapping, and the same delivery policy as the other sinks.
 A sink with `type: pagerduty` SHALL require exactly one of `routing_key_env`,
 `routing_key_file` or `routing_key_setec` naming the Events API v2 integration key,
 and SHALL accept `region` (`us` or `eu`, default `us`), `status_url`, `events`, and
-the shared routing and queue keys. `events`, when set, SHALL list only `target.down`
-and `target.recovered`; when unset it SHALL default to those two.
+the shared routing and queue keys. `events`, when set, SHALL list only `target.down`,
+`target.recovered`, `collector.impaired` and `collector.recovered`; when unset it SHALL
+default to those four.
 
 #### Scenario: Both key sources
 
@@ -58,9 +59,9 @@ and `target.recovered`; when unset it SHALL default to those two.
 
 #### Scenario: Default events
 
-- **WHEN** a PagerDuty sink sets no `events` and `target.flapping` and
-  `collector.started` events are emitted
-- **THEN** the sink receives neither
+- **WHEN** a PagerDuty sink sets no `events` and `target.flapping`,
+  `collector.started` and `collector.impaired` events are emitted
+- **THEN** the sink receives only the `collector.impaired`
 
 ### Requirement: Keys that belong to one sink type
 
@@ -294,3 +295,50 @@ when both requests answer `2xx`.
 - **WHEN** the trigger is accepted and the resolve is rejected
 - **THEN** notify-test prints an error naming the resolve and the alert key
   `tail-watch-test/<collector name>`, and exits 1
+
+### Requirement: Collector impairment alert
+
+A `collector.impaired` SHALL be sent as a `trigger` and its `collector.recovered` as a
+`resolve`, both with `dedup_key` `tail-watch-collector:<collector name>`. The trigger's
+`payload.source` SHALL be the collector name and `payload.component` `tailscaled`;
+its summary, details and link are set as the scenarios show.
+
+#### Scenario: Collector logged out
+
+- **WHEN** collector `monitor-nyc` emits `collector.impaired` with error
+  `tailscaled state NeedsLogin`
+- **THEN** the body has `event_action` `trigger`, `dedup_key`
+  `tail-watch-collector:monitor-nyc`, `payload.severity` `critical` and a
+  `payload.summary` that includes `monitor-nyc` and `tailscaled state NeedsLogin`
+
+#### Scenario: Collector details
+
+- **WHEN** that `collector.impaired` has 14 dependents
+- **THEN** `custom_details` includes the tailscaled state and warnings, the
+  impairment's start time, the event id, the collector name and the 14 target names
+
+#### Scenario: Collector status link
+
+- **WHEN** `status_url` is `https://monitor-nyc.example.ts.net:9109/`
+- **THEN** `links` has one entry with `href`
+  `https://monitor-nyc.example.ts.net:9109`
+
+#### Scenario: Collector recovered
+
+- **WHEN** that impairment's `collector.recovered` is delivered
+- **THEN** the body has `event_action` `resolve` and `dedup_key`
+  `tail-watch-collector:monitor-nyc`
+
+#### Scenario: Collector key never matches a target key
+
+- **WHEN** collector `icmp` emits `collector.impaired` while target
+  `tail-watch-collector` is down on its `icmp` check
+- **THEN** the two triggers carry different `dedup_key` values, because a target key
+  never has a `:` before its first `/`
+
+#### Scenario: Long collector name
+
+- **WHEN** the collector name makes `tail-watch-collector:<name>` longer than 255
+  characters
+- **THEN** the `dedup_key` is `tail-watch-collector:` followed by the first 16 hex
+  digits of the SHA-256 of the name

@@ -43,14 +43,14 @@ Phase 2 of the original design, ordered by value to an operator who already runs
 - [ ] Tag discovery (`discover:`): build targets from peer tags [L]
 - [ ] Slack bot-token mode with threaded recoveries [L]
 - [x] Publish a container image [M]
-- [ ] DNS / MagicDNS and split-DNS check (`dns:`): probe internal split-DNS resolvers
+- [x] DNS / MagicDNS and split-DNS check (`dns:`): probe internal split-DNS resolvers
   behind a subnet router (`golang.org/x/net/dns/dnsmessage` over `netEnv.Dial`) or
   tailscaled's MagicDNS/split-DNS path (`local.Client.QueryDNS`), inheriting
   subnet-router dependency suppression [M]. `add-dns-check` asks tailscaled at
   `100.100.100.100` instead, because LocalAPI `dns-query` needs write access
   (root or the operator); a read-only `dns-query` is a gap to report to
   Tailscale.
-- [ ] Richer `http:` check assertions: support expected HTTP status codes (for example
+- [x] Richer `http:` check assertions: support expected HTTP status codes (for example
   `302` or `401` on internal admin UIs), `HEAD` requests, and non-secret request headers
   while staying up/down only [S]
 - [ ] Interactive layered diagnostics (`tail-watch diagnose` and UI drawer): expose the
@@ -59,7 +59,7 @@ Phase 2 of the original design, ordered by value to an operator who already runs
 - [ ] GitOps config export (`tail-watch export-config` and UI YAML export): emit dynamic
   targets and routes from `targets.json` and `routes.json` as Git-ready YAML without
   ever exporting resolved secret values [S]
-- [ ] Time-bounded maintenance silences: local, `WhoIs`-audited, `editor`-gated
+- [x] Time-bounded maintenance silences: local, `WhoIs`-audited, `editor`-gated
   per-target silences (`POST /api/v1/silences`, UI mute control, persisted in
   `state_dir`) with mandatory expiry and alert-on-expiry if still down. Strictly
   collector-local; multi-collector silences stay in Alertmanager [M]
@@ -86,7 +86,7 @@ Items that use more of Tailscale's own features, per the "Dogfooding Tailscale" 
   Matters most for shared-namespace deployments such as the Compose layout and the
   ProxyGroup sidecar. Follows Identity-based UI authorization; `tsnetEnv` is the other
   route [M]
-- [ ] Surface tailscaled's own health: `Status().Health` and the backend state as a metric
+- [x] Surface tailscaled's own health: `Status().Health` and the backend state as a metric
   and as a classifier input, so a collector that is itself partitioned does not page for
   its targets. Confirm what `presence.go` already reads first [M]
 - [ ] Declarative `tailscale serve` config for the systemd deployment, in place of the

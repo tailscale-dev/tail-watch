@@ -74,9 +74,10 @@ delete control.
 
 The page SHALL provide a form to add a monitor and to edit a UI-created one, covering
 `name`, `addr`, `site`, routing (a `route`, or a `severity` with no route), `parent`,
-`network`, `insecure_tls`, `checks`, `interval`, `timeout`, `fail_threshold`,
-`recover_threshold`, `flap_limit` and `flap_window`. The name field SHALL be read-only
-when editing. Server validation errors SHALL be shown next to the field they name.
+`network`, `insecure_tls`, `http_headers`, `checks`, `interval`, `timeout`,
+`fail_threshold`, `recover_threshold`, `flap_limit` and `flap_window`. The name field
+SHALL be read-only when editing. Server validation errors SHALL be shown next to the
+field they name.
 
 #### Scenario: Validation error shown per field
 
@@ -104,8 +105,8 @@ The form's parent field SHALL offer only monitors that have exactly one `icmp` o
 The `checks` field SHALL be a list of check rows, not text in the check syntax. The list
 SHALL start empty when the form opens to add a monitor. The operator SHALL add a row with
 an "Add check" control and remove any row with its own control. A row SHALL have a type of
-ICMP, TSPing, TCP, TLS, Node key expiry or HTTP, except a Custom row (see "Check rows
-when editing"). A TCP row and a TLS row SHALL each have a port.
+ICMP, TSPing, TCP, TLS, Node key expiry, DNS lookup or HTTP, except a Custom row (see
+"Check rows when editing"). A TCP row and a TLS row SHALL each have a port.
 
 #### Scenario: Form opens with no checks
 
@@ -119,9 +120,10 @@ when editing"). A TCP row and a TLS row SHALL each have a port.
 
 ### Requirement: HTTP check rows
 
-An HTTP row SHALL have a scheme (`http` or `https`), an optional port, a path and an
-optional text the body must contain, and its host SHALL be taken from the address field
-when the form is submitted, with an IPv6 address in brackets.
+An HTTP row SHALL have a scheme (`http` or `https`), an optional port, a path, an
+optional text the body must contain, an optional expected status set and a method of
+`GET` or `HEAD`, and its host SHALL be taken from the address field when the form is
+submitted, with an IPv6 address in brackets.
 
 #### Scenario: HTTP row takes its host from the address
 
@@ -139,6 +141,12 @@ when the form is submitted, with an IPv6 address in brackets.
 - **WHEN** the address is `fd7a:115c:a1e0::1` and the operator adds an HTTP row with path
   `/`
 - **THEN** the form sends `http:http://[fd7a:115c:a1e0::1]/`
+
+#### Scenario: HTTP row with expected status and HEAD
+
+- **WHEN** the address is `10.20.0.50` and the operator adds an HTTP row with scheme
+  `https`, path `/admin`, expected status `302,401` and method `HEAD`
+- **THEN** the form sends `http:status=302,401 method=HEAD https://10.20.0.50/admin`
 
 ### Requirement: Expiry window and severity rows
 
@@ -171,12 +179,12 @@ severity with no window SHALL be sent as window `7d`.
 
 ### Requirement: Check rows on submit
 
-On submit the form SHALL send each row, in order and without dropping any, as the
-existing check string (`icmp`, `tsping`, `tcp:<port>`,
-`tls:<port>[|<window>[|<severity>]]`, `key-expiry[:<window>[|<severity>]]`,
-`http:<url>[|<text>]`). The form SHALL NOT reject an empty list itself: the server's
-validation SHALL decide. A server error that carries a row index SHALL be shown on that
-row, and one without an index SHALL be shown with the list.
+On submit the form SHALL send each row, in order and without dropping any, as its
+check string (`icmp`, `tsping`, `tcp:<port>`, `tls:<port>[|<window>[|<severity>]]`,
+`key-expiry[:<window>[|<severity>]]`, `dns:<name>[|<type>[|<expect>]]`,
+`http:[status=<set> ][method=HEAD ]<url>[|<text>]`). The form SHALL NOT reject an empty
+list; the server's validation SHALL decide. A server error with a row index SHALL be
+shown on that row, and one without on the list.
 
 #### Scenario: Empty checks fail, then a check succeeds
 
@@ -190,11 +198,18 @@ row, and one without an index SHALL be shown with the list.
 - **WHEN** the operator adds an ICMP row and a TCP row with no port and saves
 - **THEN** the error is shown on the second row and the first row is unmarked
 
+#### Scenario: HEAD with body text reported on its row
+
+- **WHEN** the operator adds an HTTP row with method `HEAD` and text `ok` and saves
+- **THEN** the server's error is shown on that row and nothing is saved
+
 ### Requirement: Check rows when editing
 
 When editing, the form SHALL show the monitor's existing check strings as rows. A string
 that no row type can express, or an HTTP string whose host is not the address, SHALL be
-shown as a Custom row holding the raw string and SHALL be sent unchanged.
+shown as a Custom row holding the raw string and SHALL be sent unchanged. An HTTP string
+whose options are not `status=<set>` then `method=HEAD`, each optional and in that
+order, SHALL be a Custom row.
 
 #### Scenario: Edit shows rows
 
@@ -229,6 +244,19 @@ shown as a Custom row holding the raw string and SHALL be sent unchanged.
 - **WHEN** the operator edits a monitor stored with `key-expiry` and `key-expiry:14d|warn`
 - **THEN** the form shows a Node key expiry row with empty window and monitor severity,
   and a Node key expiry row with window `14d` and severity `warn`
+
+#### Scenario: Edit shows HTTP options
+
+- **WHEN** the operator edits a monitor stored with
+  `http:status=401 method=HEAD https://10.20.0.50/admin` at address `10.20.0.50`
+- **THEN** the form shows an HTTP row with expected status `401` and method `HEAD`, and
+  sends the string unchanged
+
+#### Scenario: Non-canonical HTTP options kept as a Custom row
+
+- **WHEN** a stored check is `http:method=HEAD status=401 https://10.20.0.50/` or
+  `http:method=GET https://10.20.0.50/`
+- **THEN** the form shows it as a Custom row and sends it unchanged
 
 ### Requirement: Delete confirmation
 
@@ -491,9 +519,9 @@ SHALL show the monitors that still use the route.
 
 When the UI loads, it SHALL request `GET /api/v1/me` and adapt to the `role` it returns.
 For `editor` the UI SHALL behave as it does with authorization off. For `viewer` it SHALL
-list monitors, routes and sinks and SHALL hide or disable Add, Edit, Delete and Save
-controls on monitors and routes. The UI SHALL show the caller's login, or node name for
-a tagged node, and role.
+list monitors, routes, sinks and silences and SHALL hide or disable Add, Edit, Delete,
+Save, Silence and End silence controls. The UI SHALL show the caller's login, or node name
+for a tagged node, and role.
 
 #### Scenario: Viewer sees a read-only list
 
@@ -504,6 +532,12 @@ a tagged node, and role.
 
 - **WHEN** an `editor` opens the UI
 - **THEN** Add, Edit and Delete work as with authorization off
+
+#### Scenario: Viewer sees silences but cannot change them
+
+- **WHEN** a `viewer` opens the UI while `web` is silenced
+- **THEN** `web`'s row shows the silence note and there is no Silence or End silence
+  control
 
 ### Requirement: UI without a role
 
@@ -527,3 +561,90 @@ error naming the missing role.
 
 - **WHEN** an `editor`'s save is refused with 403 because the policy changed
 - **THEN** the form shows an error naming the missing role and the monitor is not saved
+
+### Requirement: DNS check rows
+
+A DNS lookup row SHALL have a name, a record type of `A` or `AAAA` (default `A`) and an
+optional expected address, and the resolver SHALL be the address field. On submit the
+row SHALL send `dns:<name>`, adding `|<type>` when the type is `AAAA` or an expected
+address is set, and `|<expect>` when one is set. When editing, a stored `dns:` string
+that a DNS lookup row would send back unchanged SHALL be shown as that row, and any
+other `dns:` string SHALL be a Custom row.
+
+#### Scenario: DNS row with defaults
+
+- **WHEN** the operator adds a DNS lookup row with name `nas.corp.example`, type `A`
+  and no expected address
+- **THEN** the form sends `dns:nas.corp.example`
+
+#### Scenario: DNS row with a type and an expected address
+
+- **WHEN** the operator adds a DNS lookup row with name `nas.corp.example`, type `A`
+  and expected address `10.20.0.50`, and another with type `AAAA` and no expected
+  address
+- **THEN** the form sends `dns:nas.corp.example|A|10.20.0.50` and
+  `dns:nas.corp.example|AAAA`
+
+#### Scenario: Edit shows a DNS row
+
+- **WHEN** the operator edits a monitor stored with `dns:nas.corp.example|AAAA|fd00::50`
+- **THEN** the form shows a DNS lookup row with name `nas.corp.example`, type `AAAA`
+  and expected address `fd00::50`, and sends the same string
+
+#### Scenario: Strings a row would rewrite are kept as Custom rows
+
+- **WHEN** the operator edits a monitor stored with `dns:nas.corp.example|aaaa` and
+  `dns:nas.corp.example|A`
+- **THEN** the form shows two Custom rows holding those strings and sends them unchanged
+
+### Requirement: HTTP headers field
+
+The form SHALL have an HTTP headers field holding one `Name: value` line per header,
+sent as the `http_headers` object and omitted when blank. Editing SHALL show the stored
+headers one per line. A non-blank line with no `:` SHALL be shown as an error on the
+field without sending a request.
+
+#### Scenario: Headers round trip
+
+- **WHEN** the operator enters `X-Tail-Watch-Probe: demo` and `Accept: text/html` and
+  saves, then edits the monitor
+- **THEN** the save sends `http_headers` with both entries and the edit form shows both
+  lines
+
+#### Scenario: Malformed header line
+
+- **WHEN** the operator enters the line `X-Probe demo` and saves
+- **THEN** the field shows an error and no request is sent
+
+### Requirement: Silence control
+
+Every monitor row, from the config file or the UI, SHALL offer editors a Silence control
+that asks for a duration (1h, 2h, 4h, 8h or 24h) and a required reason and posts the
+silence. A silenced row SHALL show when the silence ends, who set it and why, and offer
+editors an End silence control. The state column SHALL keep showing the real state.
+
+#### Scenario: Silence a YAML monitor
+
+- **WHEN** an editor silences YAML monitor `web` for 2h with reason `kernel upgrade`
+- **THEN** the row shows that `web` is silenced, by whom, the reason and the end time,
+  without a page reload
+
+#### Scenario: End a silence from the UI
+
+- **WHEN** an editor uses End silence on a silenced row
+- **THEN** the silence note disappears from the row
+
+#### Scenario: Silenced and down
+
+- **WHEN** a silenced monitor goes DOWN
+- **THEN** its row shows `DOWN` and the silence note
+
+#### Scenario: Reason is text
+
+- **WHEN** a silence reason contains HTML markup
+- **THEN** the row shows the markup as text and the page runs no script from it
+
+#### Scenario: Refused silence
+
+- **WHEN** a silence is refused with 422
+- **THEN** the dialog shows the error next to the field it names and stays open
