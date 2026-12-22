@@ -67,6 +67,7 @@ func TestInFlightTimeoutUsesStartGeneration(t *testing.T) {
 		dynamic:  nil,
 		uiRoutes: nil,
 		silences: nil,
+		degrade:  nil,
 		registry: nil,
 		alerts:   al,
 		pub:      newPublisher(),

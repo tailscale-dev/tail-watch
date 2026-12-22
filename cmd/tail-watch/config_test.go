@@ -771,11 +771,14 @@ func TestListenFlagOverride(t *testing.T) {
 			Setec:         setecSettings{Server: "", PollInterval: 0, pollTicker: nil},
 			Authorization: Authorization{Capability: "", Service: ""},
 		},
-		Targets:    nil,
-		Sinks:      nil,
-		Heartbeat:  nil,
-		RawTargets: nil,
-		Base:       builtinTiming(), Routes: nil,
+		Targets:       nil,
+		Sinks:         nil,
+		Heartbeat:     nil,
+		RawTargets:    nil,
+		Base:          builtinTiming(),
+		Routes:        nil,
+		Degrade:       builtinDegrade(),
+		TargetDegrade: nil,
 	}
 	if got := cfg.ListenAddr("127.0.0.1:2"); got != "127.0.0.1:2" {
 		t.Fatal(got)
@@ -1249,4 +1252,99 @@ targets:
 			t.Fatalf("header %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}
+}
+
+func TestConfigDegrade(t *testing.T) {
+	t.Parallel()
+	t.Run("defaults disabled", func(t *testing.T) {
+		t.Parallel()
+		cfg, err := parseConfig([]byte(`
+targets:
+  - name: rtr
+    addr: rtr
+    checks: [tsping]
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := degradeConfig{
+			Enabled:      false,
+			Threshold:    3,
+			LatencyRatio: 3.0,
+			LatencyFloor: 50 * time.Millisecond,
+		}
+		if cfg.Degrade != want {
+			t.Fatalf("default degrade = %+v, want %+v", cfg.Degrade, want)
+		}
+		if got := cfg.TargetDegrade["rtr"]; got != want {
+			t.Fatalf("target degrade = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("target overrides defaults", func(t *testing.T) {
+		t.Parallel()
+		cfg, err := parseConfig([]byte(`
+defaults:
+  degrade:
+    enabled: true
+    threshold: 3
+targets:
+  - name: a
+    addr: a
+    checks: [tsping]
+  - name: b
+    addr: b
+    checks: [tsping]
+    degrade:
+      threshold: 5
+      latency_ratio: 4.5
+      latency_floor: 100ms
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantA := degradeConfig{Enabled: true, Threshold: 3, LatencyRatio: 3.0, LatencyFloor: 50 * time.Millisecond}
+		wantB := degradeConfig{Enabled: true, Threshold: 5, LatencyRatio: 4.5, LatencyFloor: 100 * time.Millisecond}
+		if got := cfg.TargetDegrade["a"]; got != wantA {
+			t.Fatalf("a = %+v, want %+v", got, wantA)
+		}
+		if got := cfg.TargetDegrade["b"]; got != wantB {
+			t.Fatalf("b = %+v, want %+v", got, wantB)
+		}
+	})
+
+	t.Run("invalid values rejected", func(t *testing.T) {
+		t.Parallel()
+		_, err := parseConfig([]byte(`
+defaults:
+  degrade:
+    enabled: true
+    threshold: 0
+    latency_ratio: 1.0
+    latency_floor: -5ms
+targets:
+  - name: rtr
+    addr: rtr
+    checks: [tsping]
+    degrade:
+      threshold: -1
+      latency_ratio: 0.5
+      latency_floor: 0s
+`))
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		for _, want := range []string{
+			"defaults.degrade.threshold",
+			"defaults.degrade.latency_ratio",
+			"defaults.degrade.latency_floor",
+			"targets[0].degrade.threshold",
+			"targets[0].degrade.latency_ratio",
+			"targets[0].degrade.latency_floor",
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q missing %q", err.Error(), want)
+			}
+		}
+	})
 }

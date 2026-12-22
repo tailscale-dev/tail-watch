@@ -59,6 +59,8 @@ type app struct {
 	uiRoutes []dynamicRoute
 	// silences holds the entries read from silences.json when the UI is on.
 	silences *silenceStore
+	// degrade is the path/latency degradation tracker.
+	degrade *degradeTracker
 	// registry is the live target registry built by startCollectors.
 	registry *runtimeRegistry
 	resolver *tsResolver
@@ -130,6 +132,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		dynamic:  nil,
 		uiRoutes: nil,
 		silences: nil,
+		degrade:  nil,
 		registry: nil,
 		resolver: nil,
 		presence: nil,
@@ -353,6 +356,7 @@ func (a *app) buildNotifier() error {
 		Clock: a.clock, Log: a.log, Sinks: a.cfg.Sinks, Collector: a.collector,
 		StateDir: a.cfg.Collector.StateDir, Alerts: nil, Tags: nil, Registry: a.metricRegisterer(),
 		NewSink: nil, Env: a.env, Jitter: nil, IntakeCap: 0, Silences: a.silences,
+		DegradeActive: nil, OnDegradedQueued: nil,
 	})
 	if err != nil {
 		return err
@@ -504,6 +508,7 @@ func (a *app) startCollectors(ctx context.Context, p *prober.Prober) *runtimeReg
 	a.presence.setHandler(a.class.nodeForTarget)
 	a.class.addConsumer(classifiedDebug{log: a.log})
 	a.class.addConsumer(al)
+	a.attachDegrade(al)
 	a.pub.add(a.class)
 	a.learner = newLearner(a.class)
 	if a.notify != nil {
@@ -541,6 +546,34 @@ func (a *app) startCollectors(ctx context.Context, p *prober.Prober) *runtimeReg
 // scheduleStartup starts every probe at once when ready is nil. Otherwise it
 // starts network: local probes, waits for the health watch, then starts the
 // rest. ready is nil when the watch is not running.
+func (a *app) attachDegrade(al *alerter) {
+	if a.once {
+		return
+	}
+	var degradeSink degradedConsumer
+	if a.notify != nil {
+		degradeSink = a.notify
+	}
+	degrade := newDegradeTracker(degradeTrackerConfig{
+		Clock:      a.clock,
+		Log:        a.log,
+		Defaults:   a.cfg.Degrade,
+		PerTarget:  a.cfg.TargetDegrade,
+		StateOf:    al.stateOf,
+		GenOf:      al.genOf,
+		Sink:       degradeSink,
+		Registerer: a.metricRegisterer(),
+	})
+	if a.notify != nil {
+		a.notify.mu.Lock()
+		a.notify.cfg.DegradeActive = degrade.activeNotices
+		a.notify.cfg.OnDegradedQueued = degrade.recordEventQueued
+		a.notify.mu.Unlock()
+	}
+	a.degrade = degrade
+	a.class.addConsumer(degrade)
+}
+
 func (a *app) scheduleStartup(ctx context.Context, reg *runtimeRegistry, targets []*Target, ready <-chan struct{}) {
 	if ready == nil {
 		for _, t := range targets {
@@ -694,6 +727,7 @@ func (a *app) mountMonitorUI(mux *http.ServeMux) {
 	if a.silences != nil {
 		mgr.silences = a.silences
 	}
+	mgr.degrade = a.degrade
 	mgr.bindChecks = a.bindChecks
 	mgr.peers = a.presence
 	mgr.routeEntries = slices.Clone(a.uiRoutes)

@@ -193,10 +193,44 @@ func slackLine(ev Event, statusURL string) (string, string) {
 			slackGreenCircle, slackEscape(ev.Collector.Name), humanDuration(secondsOf(ev.DurationSeconds)),
 		), "rechecked", false)
 	case EventDegraded:
-		fallthrough
+		note := degradedNote(ev)
+		head := "%s DEGRADED %%s %s%s"
+		return fmt.Sprintf(fmt.Sprintf(head, slackWarnMarker, slackCheckRich(ev.Check), note), link),
+			fmt.Sprintf(fmt.Sprintf(head, slackWarnMarker, slackEscape(ev.Check), note), name)
 	default:
 		line := fmt.Sprintf("%s %s", slackInfoMarker, slackEscape(string(ev.Type)))
 		return line, line
+	}
+}
+
+func degradedNote(ev Event) string {
+	switch ev.Reason {
+	case reasonPathRelayed:
+		from := ""
+		if ev.PreviousPath != nil && ev.PreviousPath.Kind != "" {
+			from = ev.PreviousPath.Kind + " → "
+		}
+		to := ""
+		if ev.Path != nil && ev.Path.Kind != "" {
+			to = ev.Path.Kind
+			if ev.Path.DERPRegion != "" {
+				to += " (" + ev.Path.DERPRegion + ")"
+			}
+		}
+		if to != "" {
+			return "  " + from + to
+		}
+		return "  path relayed"
+	case reasonLatencySpike:
+		if ev.Path != nil && ev.Path.LatencyMS != nil && ev.BaselineLatencyMS != nil {
+			return fmt.Sprintf("  latency %d ms (baseline %d ms)", *ev.Path.LatencyMS, *ev.BaselineLatencyMS)
+		}
+		return "  latency spike"
+	default:
+		if ev.Reason != "" {
+			return "  " + slackEscape(ev.Reason)
+		}
+		return ""
 	}
 }
 

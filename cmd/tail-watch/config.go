@@ -28,6 +28,10 @@ const (
 	defaultRecover    = 2
 	defaultFlapLimit  = 4
 	defaultFlapWindow = 15 * time.Minute
+
+	defaultDegradeThreshold    = 3
+	defaultDegradeLatencyRatio = 3.0
+	defaultDegradeLatencyFloor = 50 * time.Millisecond
 )
 
 // Severity is the paging class of a target.
@@ -57,6 +61,18 @@ type Config struct {
 	// a monitor created at runtime is validated against the same rules.
 	RawTargets []rawTarget
 	Base       timing
+	// Degrade is the resolved defaults.degrade configuration.
+	Degrade degradeConfig
+	// TargetDegrade maps each target name to its resolved degrade settings.
+	TargetDegrade map[string]degradeConfig
+}
+
+// degradeConfig configures opt-in path and latency degradation warnings.
+type degradeConfig struct {
+	Enabled      bool
+	Threshold    int
+	LatencyRatio float64
+	LatencyFloor time.Duration
 }
 
 // CollectorConfig is the process-level section of a config file.
@@ -195,6 +211,15 @@ type rawDefaults struct {
 	RecoverThreshold *int         `yaml:"recover_threshold"`
 	FlapLimit        *int         `yaml:"flap_limit"`
 	FlapWindow       yamlDuration `yaml:"flap_window"`
+	Degrade          *rawDegrade  `yaml:"degrade"`
+}
+
+// rawDegrade is the optional degrade block under defaults or a target.
+type rawDegrade struct {
+	Enabled      *bool        `yaml:"enabled"`
+	Threshold    *int         `yaml:"threshold"`
+	LatencyRatio *float64     `yaml:"latency_ratio"`
+	LatencyFloor yamlDuration `yaml:"latency_floor"`
 }
 
 type rawTarget struct {
@@ -213,6 +238,7 @@ type rawTarget struct {
 	FlapWindow       yamlDuration `yaml:"flap_window"`
 	Network          string       `yaml:"network"`
 	Checks           []string     `yaml:"checks"`
+	Degrade          *rawDegrade  `yaml:"degrade"`
 
 	HTTPHeaders map[string]string `yaml:"http_headers"`
 }
@@ -304,6 +330,16 @@ func resolveConfig(raw rawConfig) (*Config, []error) {
 		errs = append(errs, fmt.Errorf("collector.ui: %w", errUILocalOnly))
 	}
 	base := resolveDefaults(&errs, raw.Defaults)
+	baseDegrade := builtinDegrade()
+	resolveDegrade(&errs, "defaults.degrade", raw.Defaults.Degrade, &baseDegrade)
+	targetDegrade := make(map[string]degradeConfig, len(raw.Targets))
+	for i, rt := range raw.Targets {
+		dc := baseDegrade
+		resolveDegrade(&errs, fmt.Sprintf("targets[%d].degrade", i), rt.Degrade, &dc)
+		if rt.Name != "" {
+			targetDegrade[rt.Name] = dc
+		}
+	}
 	var noSetec setecSettings
 	cfg := &Config{
 		Collector: CollectorConfig{
@@ -314,12 +350,14 @@ func resolveConfig(raw rawConfig) (*Config, []error) {
 			Setec:         noSetec,
 			Authorization: Authorization{Capability: "", Service: ""},
 		},
-		Targets:    nil,
-		Routes:     nil,
-		Sinks:      nil,
-		Heartbeat:  nil,
-		RawTargets: raw.Targets,
-		Base:       base,
+		Targets:       nil,
+		Routes:        nil,
+		Sinks:         nil,
+		Heartbeat:     nil,
+		RawTargets:    raw.Targets,
+		Base:          base,
+		Degrade:       baseDegrade,
+		TargetDegrade: targetDegrade,
 	}
 	cfg.Sinks = resolveSinks(&errs, raw.Sinks, raw.Collector.StateDir)
 	cfg.Routes = resolveRoutes(&errs, raw.Routes, cfg.Sinks)
@@ -392,6 +430,46 @@ func resolveDefaults(errs *[]error, d rawDefaults) timing {
 	applyInt(d.RecoverThreshold, &base.RecoverThreshold)
 	applyInt(d.FlapLimit, &base.FlapLimit)
 	return base
+}
+
+func builtinDegrade() degradeConfig {
+	return degradeConfig{
+		Enabled:      false,
+		Threshold:    defaultDegradeThreshold,
+		LatencyRatio: defaultDegradeLatencyRatio,
+		LatencyFloor: defaultDegradeLatencyFloor,
+	}
+}
+
+func resolveDegrade(errs *[]error, prefix string, raw *rawDegrade, dst *degradeConfig) {
+	if raw == nil {
+		return
+	}
+	if raw.Enabled != nil {
+		dst.Enabled = *raw.Enabled
+	}
+	if raw.Threshold != nil {
+		dst.Threshold = *raw.Threshold
+		if dst.Threshold < 1 {
+			*errs = append(*errs, fmt.Errorf("%s.threshold: must be >= 1", prefix))
+		}
+	}
+	if raw.LatencyRatio != nil {
+		dst.LatencyRatio = *raw.LatencyRatio
+		if dst.LatencyRatio <= 1.0 {
+			*errs = append(*errs, fmt.Errorf("%s.latency_ratio: must be > 1.0", prefix))
+		}
+	}
+	if raw.LatencyFloor.set {
+		if raw.LatencyFloor.err != nil {
+			*errs = append(*errs, fmt.Errorf("%s.latency_floor: %w", prefix, raw.LatencyFloor.err))
+		} else {
+			dst.LatencyFloor = raw.LatencyFloor.d
+			if dst.LatencyFloor <= 0 {
+				*errs = append(*errs, fmt.Errorf("%s.latency_floor: must be positive", prefix))
+			}
+		}
+	}
 }
 
 // resolveTargets validates a target list as a whole: each target, then the

@@ -21,23 +21,44 @@ const (
 // dynamicTarget is one UI-managed monitor as stored in targets.json and
 // exchanged with the monitor API. Field names match a YAML target.
 type dynamicTarget struct {
-	Name             string   `json:"name"`
-	Addr             string   `json:"addr"`
-	Site             string   `json:"site,omitempty"`
-	Severity         string   `json:"severity,omitempty"`
-	Route            string   `json:"route,omitempty"`
-	Parent           string   `json:"parent,omitempty"`
-	InsecureTLS      bool     `json:"insecure_tls,omitempty"`
-	Interval         string   `json:"interval,omitempty"`
-	Timeout          string   `json:"timeout,omitempty"`
-	FailThreshold    *int     `json:"fail_threshold,omitempty"`
-	RecoverThreshold *int     `json:"recover_threshold,omitempty"`
-	FlapLimit        *int     `json:"flap_limit,omitempty"`
-	FlapWindow       string   `json:"flap_window,omitempty"`
-	Network          string   `json:"network,omitempty"`
-	Checks           []string `json:"checks"`
+	Name             string          `json:"name"`
+	Addr             string          `json:"addr"`
+	Site             string          `json:"site,omitempty"`
+	Severity         string          `json:"severity,omitempty"`
+	Route            string          `json:"route,omitempty"`
+	Parent           string          `json:"parent,omitempty"`
+	InsecureTLS      bool            `json:"insecure_tls,omitempty"`
+	Interval         string          `json:"interval,omitempty"`
+	Timeout          string          `json:"timeout,omitempty"`
+	FailThreshold    *int            `json:"fail_threshold,omitempty"`
+	RecoverThreshold *int            `json:"recover_threshold,omitempty"`
+	FlapLimit        *int            `json:"flap_limit,omitempty"`
+	FlapWindow       string          `json:"flap_window,omitempty"`
+	Network          string          `json:"network,omitempty"`
+	Checks           []string        `json:"checks"`
+	Degrade          *dynamicDegrade `json:"degrade,omitempty"`
 
 	HTTPHeaders map[string]string `json:"http_headers,omitempty"`
+}
+
+// dynamicDegrade is the optional degrade override block stored in targets.json.
+type dynamicDegrade struct {
+	Enabled      *bool    `json:"enabled,omitempty"`
+	Threshold    *int     `json:"threshold,omitempty"`
+	LatencyRatio *float64 `json:"latency_ratio,omitempty"`
+	LatencyFloor string   `json:"latency_floor,omitempty"`
+}
+
+func (dd *dynamicDegrade) raw() *rawDegrade {
+	if dd == nil {
+		return nil
+	}
+	return &rawDegrade{
+		Enabled:      dd.Enabled,
+		Threshold:    dd.Threshold,
+		LatencyRatio: dd.LatencyRatio,
+		LatencyFloor: durationFromString(dd.LatencyFloor),
+	}
 }
 
 // raw converts to the YAML-shaped target the config loader validates.
@@ -59,6 +80,7 @@ func (d dynamicTarget) raw() rawTarget {
 		FlapWindow:       durationFromString(d.FlapWindow),
 		Network:          d.Network,
 		Checks:           d.Checks,
+		Degrade:          d.Degrade.raw(),
 	}
 }
 
@@ -160,10 +182,16 @@ func (c *Config) mergeDynamic(entries []dynamicTarget, log *slog.Logger) []rawTa
 			continue
 		}
 		t, errs := c.validateCandidate(kept, raw, c.Routes)
+		dc := c.Degrade
+		resolveDegrade(&errs, "degrade", raw.Degrade, &dc)
 		if len(errs) > 0 {
 			warnSkipped(log, e.Name, errors.Join(errs...).Error())
 			continue
 		}
+		if c.TargetDegrade == nil {
+			c.TargetDegrade = map[string]degradeConfig{}
+		}
+		c.TargetDegrade[e.Name] = dc
 		kept = append(kept, raw)
 		added = append(added, raw)
 		c.Targets = append(c.Targets, t)

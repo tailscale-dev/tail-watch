@@ -907,3 +907,33 @@ func (a *alerter) generation(name string) uint64 {
 	}
 	return ts.generation
 }
+
+// stateOf returns the current alert state and flapping flag for name without
+// mutating state.
+func (a *alerter) stateOf(name string) (State, bool) {
+	if a == nil {
+		return StateUnknown, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ts := a.targets[name]
+	if ts == nil {
+		return StateUnknown, false
+	}
+	return ts.state, ts.flapping
+}
+
+// genOf returns the current result generation for name and whether the target
+// is currently registered.
+func (a *alerter) genOf(name string) (uint64, bool) {
+	if a == nil {
+		return 0, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ts := a.targets[name]
+	if ts == nil {
+		return 0, false
+	}
+	return ts.generation, true
+}

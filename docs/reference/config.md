@@ -235,6 +235,20 @@ created in the UI.
 | `recover_threshold` | integer | `2` | at least 1 |
 | `flap_limit` | integer | `4` | at least 1 |
 | `flap_window` | duration | `15m` | greater than 0 |
+| `degrade` | mapping | disabled | Optional path/latency warning block (see below) |
+
+### `degrade`
+
+Controls opt-in `target.degraded` warnings (`severity: warn`) without changing
+target alert states or paging. May be set under `defaults` or overridden per
+target.
+
+| Key | Type | Default | Constraint |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | Enables `path_relayed` and `latency_spike` warnings |
+| `threshold` | integer | `3` | at least 1 consecutive sample |
+| `latency_ratio` | float | `3.0` | strictly greater than `1.0` |
+| `latency_floor` | duration | `50ms` | greater than 0 |
 
 Constraints are checked on each target after defaults and overrides are merged.
 
@@ -258,6 +272,7 @@ Constraints are checked on each target after defaults and overrides are merged.
 | `recover_threshold` | integer | no | `defaults.recover_threshold` | Consecutive successes that mark it `UP` again. |
 | `flap_limit` | integer | no | `defaults.flap_limit` | State changes within `flap_window` that mark it flapping. |
 | `flap_window` | duration | no | `defaults.flap_window` | Window for counting state changes. |
+| `degrade` | mapping | no | `defaults.degrade` | Per-target overrides for path and latency degradation warnings. |
 
 Rules enforced across targets:
 

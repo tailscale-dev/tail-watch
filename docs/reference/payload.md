@@ -20,7 +20,7 @@ not know. Fields that do not apply are omitted, never sent as `null`.
 | `collector.impaired` | `page` | The collector's own tailscaled has been impaired for one minute. |
 | `collector.recovered` | The severity of the `collector.impaired` it ends, which is `page` | An announced impairment ends. |
 | `test` | `info` | Only from `tail-watch notify-test`. |
-| `target.degraded` | | Reserved. Never sent in this version. |
+| `target.degraded` | `warn` | Opt-in (`degrade.enabled: true`): a `direct` path falls back to `derp`/`peer_relay`, or probe latency stays above baseline. Never pages or opens an incident. |
 
 Severity ranks `info` < `warn` < `page`. A sink's `min_severity` compares against it.
 A start with every target `UP` sends only `collector.started`. A target already
@@ -75,10 +75,12 @@ drops to a lower severity before the target recovers.
 | `path.endpoint` | string | direct paths | Remote UDP endpoint, `ip:port`. |
 | `path.derp_region` | string | derp paths | DERP region code. |
 | `path.latency_ms` | integer | when measured | Latency in milliseconds. |
+| `previous_path` | object | `target.degraded` (`path_relayed`), when known | The last `direct` path observed before falling back. |
+| `baseline_latency_ms` | integer | `target.degraded` (`latency_spike`) | EMA baseline latency in milliseconds before the spike. |
 | `dependents` | array of strings | down, recovered; collector impairment | Targets suppressed behind this one, or held while the collector is impaired. Empty array when none. |
 | `duration_seconds` | integer | `target.recovered`; `collector.recovered` | Seconds from `since` to the recovery. |
 | `down_event_id` | string | recovered | The `id` of the `target.down` it resolves. |
-| `reason` | string | recovered, when set | `removed` when the target was deleted or edited while `DOWN`, rather than recovered. `escalated` when a higher-severity `target.down` replaced the incident. |
+| `reason` | string | recovered, degraded, when set | `removed` when the target was deleted or edited while `DOWN`, rather than recovered. `escalated` when a higher-severity `target.down` replaced the incident. On `target.degraded`: `path_relayed` or `latency_spike`. |
 | `tailscaled` | object | `collector.impaired` and `collector.recovered` | The tailscaled conditions named by `error`. |
 | `tailscaled.state` | string | those collector events | Backend state name, or `Unreachable` when the LocalAPI bus is down. |
 | `tailscaled.warnings` | array of strings | those collector events | Impairing warning codes, sorted. Empty array when none. |
@@ -91,6 +93,7 @@ events, `error` is `LocalAPI unreachable` when the bus is down, otherwise
 `tailscaled state <State>` when the state is not `Running`, then
 `health warning <code>` for each impairing warning sorted by code.
 `target.recovered` has no `layer`. `target.flapping` has no `dependents`.
+`target.degraded` has no `layer` and no `dependents`.
 
 ## Examples
 

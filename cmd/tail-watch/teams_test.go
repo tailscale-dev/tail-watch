@@ -518,3 +518,31 @@ func TestTeamsSetecURL(t *testing.T) {
 		t.Fatalf("result %+v requests %d", res, rc.count())
 	}
 }
+
+func TestTeamsDegradedFormatting(t *testing.T) {
+	t.Parallel()
+	tr := goldenTransition()
+	col := goldenCollector()
+	relay := newDegradedEvent("evt_DEG1", col, DegradedNotice{
+		Target: tr.Target,
+		Check:  "tsping",
+		Reason: reasonPathRelayed,
+		Since:  tr.At.Add(-time.Minute),
+		At:     tr.At,
+		Path:   pathInfo{Kind: pathDERP, Endpoint: "", DERP: "nyc", Latency: 42 * time.Millisecond},
+		PreviousPath: pathInfo{
+			Kind:     pathDirect,
+			Endpoint: "203.0.113.5:41641",
+			DERP:     "",
+			Latency:  12 * time.Millisecond,
+		},
+		BaselineLatency: 0,
+	})
+	head, color := teamsHeadline(relay, "")
+	if !strings.Contains(head, "DEGRADED") || !strings.Contains(head, "direct → derp (nyc)") {
+		t.Fatalf("unexpected teams headline: %q", head)
+	}
+	if color != teamsColorFlapping {
+		t.Fatalf("unexpected color: %q", color)
+	}
+}

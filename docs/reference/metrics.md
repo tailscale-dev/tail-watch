@@ -40,6 +40,9 @@ first run finishes. These series come from the Tailscale `prober` package.
 | `tailwatch_path` | gauge | `target`, `kind` | Current `tsping` path kind. One series per `kind` (`direct`, `derp`, `peer_relay`); the active kind is `1` and the others are `0`. |
 | `tailwatch_target_parent` | gauge | `target`, `parent` | `1` while `parent` is the target's current parent, configured or learned. Removed when the parent changes. |
 | `tailwatch_target_state` | gauge | `target` | Alert state: `0` unknown, `1` up, `2` down, `3` suppressed, `4` flapping. |
+| `tailwatch_target_degraded` | gauge | `target`, `reason` | `1` while a degradation condition (`path_relayed` or `latency_spike`) is active, `0` after it clears. |
+| `tailwatch_target_latency_baseline_seconds` | gauge | `target`, `check` | EMA latency baseline in seconds for targets with `degrade.enabled: true`. |
+| `tailwatch_degraded_events_total` | counter | `target`, `reason` | Total `target.degraded` warnings emitted, by reason. |
 
 See [Failure layers](../explanation/failure-layers.md) and
 [Alert state](../explanation/alert-state.md).

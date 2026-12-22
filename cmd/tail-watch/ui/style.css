@@ -181,6 +181,8 @@ tbody tr:hover { background: color-mix(in srgb, var(--surface-2) 55%, transparen
 .state-down { color: var(--down); background: var(--down-bg); }
 .state-suppressed { color: var(--quiet); background: var(--quiet-bg); }
 .state-unknown { color: var(--unknown); background: var(--unknown-bg); }
+.badge-degraded { color: var(--quiet); background: var(--quiet-bg); margin-left: 6px; }
+.degraded-note { color: var(--quiet); font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere; }
 .source-config { color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); }
 .source-ui { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 
