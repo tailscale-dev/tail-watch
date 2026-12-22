@@ -1,5 +1,11 @@
 # tail-watch
 
+> [!NOTE]
+> `tail-watch` is an experimental, labs-quality project. It is not an officially
+> supported Tailscale product and comes with no SLA or support commitment. Expect
+> breaking changes as the design evolves; please report bugs and feedback through
+> this repository's issue tracker rather than Tailscale Support.
+
 **Know whether the things on your tailnet are reachable, and which layer broke when
 they are not.**
 
