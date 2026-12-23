@@ -87,15 +87,15 @@ immediately without sending data.
 
 ### Requirement: HTTP check
 
-An `http:<url>` check SHALL send a GET request and pass when the response
-status is 2xx or 3xx and, when a body match text is configured, the first
-1 MiB of the body contains that text. It SHALL NOT follow redirects. It SHALL
-open a new connection for every run. It SHALL verify TLS certificates unless the
-target sets `insecure_tls: true`.
+An `http:` check SHALL send a GET request, or a HEAD request with `method=HEAD`, and
+pass when the response status is in the check's expected set (200 to 399 without
+`status=`) and, when a body match text is configured, the first 1 MiB of the body
+contains that text. It SHALL NOT follow redirects. It SHALL open a new connection for
+every run. It SHALL verify TLS certificates unless the target sets `insecure_tls: true`.
 
 #### Scenario: Redirect counts as up
 
-- **WHEN** the URL answers `302 Found`
+- **WHEN** the URL answers `302 Found` and the check has no `status=` option
 - **THEN** the check passes without requesting the redirect location
 
 #### Scenario: Body text missing
@@ -109,6 +109,11 @@ target sets `insecure_tls: true`.
 - **WHEN** the device presents a self-signed certificate and the target sets
   `insecure_tls: true`
 - **THEN** the check passes if the status and body match
+
+#### Scenario: Default status failure text unchanged
+
+- **WHEN** a check with no `status=` option receives `500`
+- **THEN** the check fails with exactly `HTTP status 500`
 
 ### Requirement: Tailscale ping check
 
@@ -406,3 +411,274 @@ check severity.
 - **WHEN** `key-expiry:14d|warn` fails because the key expires in 10 days, later
   because the key already expired, and later because no peer matches `addr`
 - **THEN** only the first failure carries severity `warn`
+
+### Requirement: DNS check
+
+A `dns:<name>[|<type>[|<expect>]]` check SHALL send one DNS query for `<name>` with
+record type `<type>` (`A` when unset) and recursion desired to the target's `addr` on
+port 53 over UDP through the collector's network path. When the UDP response is
+truncated, it SHALL repeat the query over TCP and use that answer. It SHALL ignore a
+response whose ID or question does not match the query.
+
+#### Scenario: Resolver answers over UDP
+
+- **WHEN** a target with `addr: 10.20.0.53` lists `dns:nas.corp.example` and the
+  resolver answers `NOERROR` with an `A` record
+- **THEN** the check passes and records the time to the answer as its latency
+
+#### Scenario: Truncated answer is retried over TCP
+
+- **WHEN** the UDP response has the TC bit set and the TCP response has an `A` record
+- **THEN** the check passes using the TCP response
+
+#### Scenario: Mismatched response is ignored
+
+- **WHEN** a UDP response with another query ID arrives before the matching response
+- **THEN** the check uses the matching response
+
+### Requirement: DNS check answers
+
+A `dns:` check SHALL pass only when the response code is `NOERROR`, the answer section
+holds at least one record of the queried type, and, when `<expect>` is set, one of those
+records equals `<expect>` as an IP address. Records of the type SHALL count wherever
+they sit in the answer section, so an answer reached through a CNAME passes.
+
+#### Scenario: Expected address among several
+
+- **WHEN** `dns:nas.corp.example|A|10.20.0.50` is answered with `A` records
+  `10.20.0.49` and `10.20.0.50`
+- **THEN** the check passes
+
+#### Scenario: Answer through a CNAME
+
+- **WHEN** `dns:www.corp.example|AAAA` is answered with a CNAME to `web.corp.example`
+  and an `AAAA` record for `web.corp.example`
+- **THEN** the check passes
+
+### Requirement: DNS check failures
+
+A `dns:` check SHALL fail when no matching response arrives before the timeout, when
+the query is refused, when the response code is not `NOERROR`, when the answer has no
+record of the type, when no record equals `<expect>`, or when the response cannot be
+parsed. Each answer failure SHALL name the query name and type, and a response code
+SHALL be named as `NXDOMAIN`, `SERVFAIL`, `REFUSED`, `FORMERR` or `NOTIMP`, or as
+`RCODE <n>` for any other code.
+
+#### Scenario: Name does not exist
+
+- **WHEN** the resolver answers `dns:nas.corp.example` with `NXDOMAIN`
+- **THEN** the check fails with an error containing `NXDOMAIN` and `nas.corp.example`
+
+#### Scenario: Resolver cannot reach its upstream
+
+- **WHEN** the resolver answers `SERVFAIL`
+- **THEN** the check fails with an error containing `SERVFAIL`
+
+#### Scenario: Empty answer
+
+- **WHEN** `dns:nas.corp.example|AAAA` is answered `NOERROR` with only `A` records
+- **THEN** the check fails with an error saying there is no `AAAA` record for
+  `nas.corp.example`
+
+#### Scenario: Wrong answer
+
+- **WHEN** `dns:nas.corp.example|A|10.20.0.50` is answered with only `10.20.0.9`
+- **THEN** the check fails with an error naming `10.20.0.9` and the wanted
+  `10.20.0.50`
+
+#### Scenario: No answer
+
+- **WHEN** the resolver does not answer before the timeout
+- **THEN** the check fails with a timeout error
+
+#### Scenario: Error response without a question section fails with its rcode
+
+- **WHEN** the resolver answers with the query's ID, no question section, and
+  `REFUSED` or `FORMERR`
+- **THEN** the check fails at once with an error naming that response code, not a
+  timeout
+- **AND** a response with the query's ID, no question section and `NOERROR` is
+  ignored
+
+### Requirement: DNS check through tailscaled
+
+A `dns:` check on a target whose `addr` is Tailscale's resolver address
+(`100.100.100.100` or `fd7a:115c:a1e0::53`) SHALL send the same query to that address
+through the host route, so tailscaled's own resolver answers it. It SHALL NOT need
+LocalAPI write access.
+
+#### Scenario: MagicDNS name
+
+- **WHEN** a target with `addr: 100.100.100.100` lists
+  `dns:build-1.tailnet.ts.net|A|100.64.0.8` and `build-1` is in the netmap with that
+  address
+- **THEN** the check passes
+
+#### Scenario: Peer missing from the netmap
+
+- **WHEN** the same check runs after `build-1` leaves the netmap and tailscaled
+  answers `SERVFAIL`
+- **THEN** the check fails with an error containing `SERVFAIL`
+
+### Requirement: HTTP check options
+
+An `http:` check SHALL accept `status=<set>` and `method=<method>` options before its
+URL, as space-separated tokens, each at most once and in any order:
+`http:[status=<set>] [method=GET|HEAD] <url>[|<text>]`. A remainder after `http:` that
+starts with `http://` or `https://`, ignoring case, SHALL parse exactly as before, with
+everything after the first `|` as body text. The check string SHALL stay as written.
+
+#### Scenario: Existing pipe text is still body text
+
+- **WHEN** a target lists `http:https://10.20.0.50/|302` or `http:https://10.20.0.50/|a|b`
+- **THEN** the check requires the body to contain `302` or `a|b` and passes on 200 to 399
+
+#### Scenario: Options before the URL
+
+- **WHEN** a target lists `http:status=401 method=HEAD https://10.20.0.50/`
+- **THEN** the check sends `HEAD` to `https://10.20.0.50/`, expects `401`, and its check
+  string is `http:status=401 method=HEAD https://10.20.0.50/`
+
+#### Scenario: Unknown or repeated option
+
+- **WHEN** a target lists `http:timeout=5s https://10.20.0.50/` or
+  `http:status=200 status=302 https://10.20.0.50/`
+- **THEN** loading fails with an error naming the target and the check
+
+### Requirement: HTTP expected status
+
+`status=` SHALL be a comma-separated list of codes from 200 to 599 and classes `2xx`,
+`3xx`, `4xx` and `5xx`, with no empty or duplicate entry. With `status=` the check SHALL
+pass only on a listed status and SHALL fail otherwise with
+`HTTP status <code>, want <set>`, the set as written. A wrong status SHALL classify as
+an HTTP error, as without `status=`.
+
+#### Scenario: Admin UI answers 401
+
+- **WHEN** a check lists `status=401` and the URL answers `401`
+- **THEN** the check passes
+
+#### Scenario: Expected redirect is not followed
+
+- **WHEN** a check lists `status=302` and the URL answers `302 Found`
+- **THEN** the check passes without requesting the redirect location
+
+#### Scenario: Expectation replaces the default
+
+- **WHEN** a check lists `status=302` and the URL answers `200`
+- **THEN** the check fails with `HTTP status 200, want 302`
+
+#### Scenario: Status class and list
+
+- **WHEN** a check lists `status=2xx,401` and the URL answers `204`, then `401`, then `403`
+- **THEN** the first two runs pass and the third fails with `HTTP status 403, want 2xx,401`
+
+#### Scenario: Invalid status set
+
+- **WHEN** a target lists `status=100`, `status=600`, `status=2XX`, `status=200,,302` or
+  `status=200,200` on an `http:` check
+- **THEN** loading fails with an error naming the target and the check
+
+### Requirement: HTTP HEAD request
+
+`method=` SHALL be `GET` or `HEAD`. A `HEAD` check SHALL NOT read the response body.
+A `HEAD` check with body text SHALL fail to load with an error naming the target and
+the check.
+
+#### Scenario: HEAD with body text rejected
+
+- **WHEN** a target lists `http:method=HEAD https://10.20.0.50/|ok`
+- **THEN** loading fails with an error naming the target and the check
+
+#### Scenario: Lowercase method rejected
+
+- **WHEN** a target lists `http:method=head https://10.20.0.50/`
+- **THEN** loading fails with an error naming the target and the check
+
+### Requirement: HTTP request headers
+
+A target's `http_headers` map SHALL add each header to every `http:` check on that
+target. A `Host` entry SHALL set the request's Host header only; the connection and the
+verified TLS name SHALL still come from the URL. Header values SHALL NOT appear in a
+check string, log line, error, metric label or event payload. A body text failure on a
+target with `http_headers` SHALL carry no body excerpt.
+
+#### Scenario: Header sent
+
+- **WHEN** a target sets `http_headers: {X-Tail-Watch-Probe: demo}` and lists an
+  `http:` check
+- **THEN** every request of that check carries `X-Tail-Watch-Probe: demo`
+
+#### Scenario: Host header for a virtual host
+
+- **WHEN** a target with `addr: 10.20.0.50` sets `http_headers: {Host: admin.internal}`
+  and lists `http:http://10.20.0.50/`
+- **THEN** the request connects to `10.20.0.50` with Host header `admin.internal`
+
+#### Scenario: Excerpt withheld for a target with headers
+
+- **WHEN** a target sets `http_headers: {X-Tail-Watch-Probe: demo}`, the server echoes
+  `demo` in its body, and the body text check for `ok` fails
+- **THEN** the error is `body missing "ok" (excerpt withheld: target sends http_headers)`
+  and contains no body bytes
+
+#### Scenario: Excerpt kept for a target without headers
+
+- **WHEN** a target without `http_headers` fails a body text check
+- **THEN** the error still carries the first 300 bytes of the body
+
+#### Scenario: Response error withheld for a target with headers
+
+- **WHEN** a target sets `http_headers` and the server answers with a `Location` that
+  echoes a header value and does not parse
+- **THEN** the error is `response error withheld: target sends http_headers`; an error
+  raised before the request headers were sent, or on a target without headers, is
+  reported unchanged
+
+### Requirement: HTTP header restrictions
+
+Loading SHALL reject an `http_headers` entry with an invalid name, an empty or invalid
+value, a `Host` value that is not a valid host, a name equal to another ignoring case, a
+lowercase name containing `auth`, `cookie`, `token`, `secret`, `passw`, `key`, `session`
+or `credential`, or a transport header (see below), and SHALL reject `http_headers` on a
+target with no `http:` check.
+
+#### Scenario: Credential header rejected
+
+- **WHEN** a target sets `http_headers: {Authorization: Bearer abc}`
+- **THEN** loading fails with an error naming the target and `Authorization` and not
+  containing `Bearer abc`
+
+#### Scenario: Malformed Host authority rejected
+
+- **WHEN** a target sets `http_headers: {Host: "admin.internal:notaport"}`
+- **THEN** loading fails with an error naming the target and `Host`
+
+#### Scenario: Value with surrounding whitespace rejected
+
+- **WHEN** a target sets `http_headers: {X-Tail-Watch-Probe: " [redacted] "}`
+- **THEN** loading fails with an error naming the target and `X-Tail-Watch-Probe`, since
+  the client would send the value trimmed
+
+#### Scenario: Invalid Host value rejected
+
+- **WHEN** a target sets `http_headers: {Host: admin internal}`
+- **THEN** loading fails with an error naming the target and `Host` and not containing
+  `admin internal`
+
+#### Scenario: Headers without an HTTP check
+
+- **WHEN** a target sets `http_headers` and lists only `tcp:443`
+- **THEN** loading fails with an error naming the target and `http_headers`
+
+### Requirement: HTTP transport headers rejected
+
+Loading SHALL reject an `http_headers` entry named `Content-Length`, `Transfer-Encoding`,
+`Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Upgrade`, `Expect` or
+`Accept-Encoding`, ignoring case. The client sets these, and `Accept-Encoding` would turn
+off response decompression, so a body text check would read compressed bytes.
+
+#### Scenario: Accept-Encoding rejected
+
+- **WHEN** a target sets `http_headers: {Accept-Encoding: gzip}`
+- **THEN** loading fails with an error naming the target and `Accept-Encoding`
